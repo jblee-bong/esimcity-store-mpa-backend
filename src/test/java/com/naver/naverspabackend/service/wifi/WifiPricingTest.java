@@ -41,6 +41,14 @@ class WifiPricingTest {
     }
 
     @Test
+    void totalMarginAppliesOnlyToTotalAndMonthly() {
+        WifiPricing.Policy split = new WifiPricing.Policy(1600, 30, WifiPricing.parseRules(null), 20);
+        assertEquals(19200, WifiPricing.priceTable(product("MULTIPLEMONTHS", 30, "10.00"), split, 1)[0]); // 16000*1.2
+        assertEquals(3900, WifiPricing.priceTable(product("MONTH", 1, "2.00"), split, 1)[0]);              // 3200*1.2 = 3840 → 3900
+        assertEquals(2500, WifiPricing.priceTable(product("DAILY", 1, "1.20"), split, 1)[0]);              // 데일리는 기본 30% 그대로
+    }
+
+    @Test
     void earnIsPercentOfPaidAmountFlooredTo10() {
         assertEquals(370, WifiPricing.earnAmount(12500, 3));  // 375 → 370
         assertEquals(0, WifiPricing.earnAmount(0, 3));        // 포인트 전액 결제는 적립 없음

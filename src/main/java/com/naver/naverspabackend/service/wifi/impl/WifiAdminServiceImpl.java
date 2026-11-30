@@ -299,8 +299,8 @@ public class WifiAdminServiceImpl implements WifiAdminService {
         if (StringUtils.isBlank(dto.getName())) throw new WifiException("카테고리명을 입력해주세요.");
         if (StringUtils.isBlank(dto.getUseYn())) dto.setUseYn("Y");
         if (dto.getUsdRate() != null && dto.getUsdRate() <= 0) dto.setUsdRate(null);
-        if (dto.getMarginRate() != null && (dto.getMarginRate() < 0 || dto.getMarginRate() > 500)) {
-            throw new WifiException("마진율은 0~500% 사이로 입력해주세요.");
+        for (Double m : new Double[] {dto.getMarginRate(), dto.getTotalMarginRate()}) {
+            if (m != null && (m < 0 || m > 500)) throw new WifiException("마진율은 0~500% 사이로 입력해주세요.");
         }
         if (StringUtils.isNotBlank(dto.getPeriodRules())) {
             // 화면에서 [{from, rate}] JSON 으로 보냄 → 정리해서 다시 저장 (잘못된 행 제거, 일수 순 정렬)

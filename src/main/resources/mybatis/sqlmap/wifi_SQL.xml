@@ -346,14 +346,14 @@
     </select>
 
     <insert id="insertCategory" parameterType="com.naver.naverspabackend.dto.WifiCategoryDto" useGeneratedKeys="true" keyProperty="id">
-        insert into TB_WIFI_CATEGORY (parent_id, name, image, sort, use_yn, usd_rate, margin_rate, period_rules, regist_dt)
-        values (#{parentId}, #{name}, #{image}, #{sort}, ifnull(#{useYn}, 'Y'), #{usdRate}, #{marginRate}, #{periodRules}, now())
+        insert into TB_WIFI_CATEGORY (parent_id, name, image, sort, use_yn, usd_rate, margin_rate, total_margin_rate, period_rules, regist_dt)
+        values (#{parentId}, #{name}, #{image}, #{sort}, ifnull(#{useYn}, 'Y'), #{usdRate}, #{marginRate}, #{totalMarginRate}, #{periodRules}, now())
     </insert>
 
     <update id="updateCategory" parameterType="com.naver.naverspabackend.dto.WifiCategoryDto">
         update TB_WIFI_CATEGORY
            set parent_id = #{parentId}, name = #{name}, image = #{image}, sort = #{sort}, use_yn = #{useYn},
-               usd_rate = #{usdRate}, margin_rate = #{marginRate}, period_rules = #{periodRules}
+               usd_rate = #{usdRate}, margin_rate = #{marginRate}, total_margin_rate = #{totalMarginRate}, period_rules = #{periodRules}
          where id = #{id}
     </update>
 

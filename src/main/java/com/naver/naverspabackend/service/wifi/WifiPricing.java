@@ -18,7 +18,7 @@ import org.springframework.stereotype.Component;
 /**
  * 판매가 = 원가(USD) × 1달러당 금액 × 일수 × (1 + 일수별 마진율), 100원 단위 올림.
  * 정책은 나라 → 상위 지역 → 코드관리(WIFI RATE / MARGIN) 순으로 비어 있지 않은 값을 사용.
- * 일수별 마진율은 1일 데일리에만 적용 (월간·고정 상품은 기본 마진율). 오래 쓸수록 총액이 줄어들지 않게 보정.
+ * 데일리 = 일수별 마진율(없으면 기본 마진율), 총량·월간 = 총량 마진율(없으면 기본 마진율). 오래 쓸수록 총액이 줄어들지 않게 보정.
  */
 @Component
 public class WifiPricing {
@@ -35,11 +35,17 @@ public class WifiPricing {
         public final double usdRate;
         public final double margin;
         public final TreeMap<Integer, Double> tiers; // from 일수 → 마진율
+        public final double totalMargin;             // 총량·월간 상품 마진율
 
         public Policy(double usdRate, double margin, TreeMap<Integer, Double> tiers) {
+            this(usdRate, margin, tiers, margin);
+        }
+
+        public Policy(double usdRate, double margin, TreeMap<Integer, Double> tiers, double totalMargin) {
             this.usdRate = usdRate;
             this.margin = margin;
             this.tiers = tiers;
+            this.totalMargin = totalMargin;
         }
 
         double marginFor(int days) {
@@ -58,16 +64,19 @@ public class WifiPricing {
     public Policy policy(Long categoryId, Map<Long, WifiCategoryDto> cats) {
         Double rate = null;
         Double margin = null;
+        Double totalMargin = null;
         String rules = null;
         WifiCategoryDto c = categoryId == null ? null : cats.get(categoryId);
         for (int depth = 0; c != null && depth < 2; depth++) { // 나라 → 지역
             if (rate == null && c.getUsdRate() != null && c.getUsdRate() > 0) rate = c.getUsdRate().doubleValue();
             if (margin == null && c.getMarginRate() != null) margin = c.getMarginRate();
+            if (totalMargin == null && c.getTotalMarginRate() != null) totalMargin = c.getTotalMarginRate();
             if (rules == null && StringUtils.isNotBlank(c.getPeriodRules())) rules = c.getPeriodRules();
             c = c.getParentId() == null ? null : cats.get(c.getParentId());
         }
-        return new Policy(rate != null ? rate : code("RATE", DEFAULT_RATE),
-            margin != null ? margin : code("MARGIN", DEFAULT_MARGIN), parseRules(rules));
+        double base = margin != null ? margin : code("MARGIN", DEFAULT_MARGIN);
+        return new Policy(rate != null ? rate : code("RATE", DEFAULT_RATE), base, parseRules(rules),
+            totalMargin != null ? totalMargin : base); // 총량 마진이 비면 기본 마진
     }
 
     /** 목록용 단가(1일·1개월 또는 고정 가격)를 채움 */
@@ -101,14 +110,14 @@ public class WifiPricing {
         boolean tiered = p.isPeriodSelectable() && "DAILY".equals(p.getProductType());
         int[] t = new int[upTo];
         for (int n = 1; n <= upTo; n++) {
-            double m = tiered ? pol.marginFor(n) : pol.margin;
+            double m = tiered ? pol.marginFor(n) : "DAILY".equals(p.getProductType()) ? pol.margin : pol.totalMargin;
             int v = (int) (Math.ceil(unitCost * n * (1 + m / 100) / 100 - 1e-9) * 100);
             t[n - 1] = n > 1 ? Math.max(v, t[n - 2]) : v; // 구간이 바뀌어도 더 긴 기간이 더 싸지지 않게
         }
         return t;
     }
 
-    /** [{"from":7,"rate":25}] → {7:25}. 잘못된 값은 무시 */
+    /** [{"from":7,"rate":25}] → {7:25} 잘못된 값은 무시 */
     public static TreeMap<Integer, Double> parseRules(String json) {
         TreeMap<Integer, Double> m = new TreeMap<>();
         if (StringUtils.isBlank(json)) return m;

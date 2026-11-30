@@ -50,8 +50,20 @@ class UsageTemplateTest {
     void worldmoveHasNoCharge() {
         String h = render("WORLDMOVE", null, null);
         assertFalse(h.contains("id=\"chargeBtn\""));
-        assertFalse(h.contains("충전 불가 상품"));
+        assertTrue(h.contains("충전 불가 상품"));
+        assertTrue(h.contains("추가 충전을 지원하지 않아요"));
         assertTrue(h.contains("id=\"usage-bar\""));
+    }
+
+    @Test
+    void notChargeableShowsDisabledButtonWithReason() {
+        String n = render("TUGE", "N", null);
+        assertFalse(n.contains("id=\"chargeBtn\""));
+        assertTrue(n.contains("충전 불가 상품"));
+        assertTrue(n.contains("충전 가능한 기간이 지났거나"));
+        String daily = render("TSIM", "NONE", true);
+        assertFalse(daily.contains("id=\"chargeBtn\""));
+        assertTrue(daily.contains("충전 불가 상품"));
     }
 
     @Test

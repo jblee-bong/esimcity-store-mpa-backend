@@ -166,6 +166,33 @@ public class WifiController {
         return ApiResult.succeed(wifiService.productDetail(authService.requireMember(req, res), sn, code), null);
     }
 
+    /* ---------- 요금표 (로그인 없이 가격만: 와디즈 서포터용) ---------- */
+
+    @GetMapping("/plans/categories")
+    public ApiResult<?> planCategories() {
+        return ApiResult.succeed(wifiService.categories(null, null), null);
+    }
+
+    @GetMapping("/plans/products")
+    public ApiResult<?> planProducts(@RequestParam(required = false) Long categoryId) {
+        return ApiResult.succeed(wifiService.products(null, null, categoryId), null);
+    }
+
+    @GetMapping("/plans/countries")
+    public ApiResult<?> planCoverage() {
+        return ApiResult.succeed(wifiService.coverage(null, null), null);
+    }
+
+    @GetMapping("/plans/products/by-countries")
+    public ApiResult<?> planByCountries(@RequestParam String iso) {
+        return ApiResult.succeed(wifiService.productsByCountries(null, null, java.util.Arrays.asList(iso.split(","))), null);
+    }
+
+    @GetMapping("/plans/product")
+    public ApiResult<?> planProduct(@RequestParam String code) {
+        return ApiResult.succeed(wifiService.productDetail(null, null, code), null);
+    }
+
     /* ---------- 주문 ---------- */
 
     @PostMapping("/orders")

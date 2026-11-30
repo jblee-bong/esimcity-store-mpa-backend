@@ -76,6 +76,10 @@ public class WifiServiceImpl implements WifiService {
     private String payupSdkUrl;
     @Value("${wifi.publicUrl:https://www.esimcity.co.kr/api}")
     private String publicUrl;
+    /** 로그인 없이 보는 요금표(/plans)의 기준 기종 */
+    @Value("${wifi.publicDeviceType:T8-C}")
+    private String publicDeviceType;
+
     @Value("${wifi.pointValidDays:365}")
     private int pointValidDays;
 
@@ -216,12 +220,12 @@ public class WifiServiceImpl implements WifiService {
 
     @Override
     public List<WifiCategoryDto> categories(WifiMemberDto member, String sn) {
-        return wifiMapper.userCategoryList(ownDevice(member, sn).getDeviceType());
+        return wifiMapper.userCategoryList(deviceType(member, sn));
     }
 
     @Override
     public List<WifiProductDto> products(WifiMemberDto member, String sn, Long categoryId) {
-        List<WifiProductDto> list = wifiMapper.userProductList(categoryId, ownDevice(member, sn).getDeviceType());
+        List<WifiProductDto> list = wifiMapper.userProductList(categoryId, deviceType(member, sn));
         Map<Long, WifiCategoryDto> cats = pricing.categories();
         for (WifiProductDto p : list) {
             pricing.fillUnitPrice(p, cats);
@@ -236,7 +240,7 @@ public class WifiServiceImpl implements WifiService {
     @Override
     public List<Map<String, String>> coverage(WifiMemberDto member, String sn) {
         Map<String, Map<String, String>> byIso = new HashMap<>();
-        for (WifiProductDto p : wifiMapper.userProductList(null, ownDevice(member, sn).getDeviceType())) {
+        for (WifiProductDto p : wifiMapper.userProductList(null, deviceType(member, sn))) {
             for (Map<String, String> c : WifiCountries.of(p.getMcc(), p.getCountryOverride(), p.getCountryCodeList())) byIso.putIfAbsent(c.get("iso"), c);
         }
         List<Map<String, String>> list = new ArrayList<>(byIso.values());
@@ -274,9 +278,8 @@ public class WifiServiceImpl implements WifiService {
 
     @Override
     public WifiProductDto productDetail(WifiMemberDto member, String sn, String productCode) {
-        WifiDeviceDto device = ownDevice(member, sn);
         WifiProductDto p = wifiMapper.findProduct(productCode);
-        if (p == null || !isSellable(p, device)) throw new WifiException("판매 중인 상품이 아닙니다.", ResponseCode.NOT_EXIST);
+        if (p == null || !isSellable(p, deviceType(member, sn))) throw new WifiException("판매 중인 상품이 아닙니다.", ResponseCode.NOT_EXIST);
         pricing.fillPrices(p);         // prices[n-1] = n일(월) 총액
         p.setSettlementUsd(null);      // 원가 비노출
         p.setPopupJson(null);
@@ -285,10 +288,15 @@ public class WifiServiceImpl implements WifiService {
         return p;
     }
 
-    private boolean isSellable(WifiProductDto p, WifiDeviceDto device) {
+    private boolean isSellable(WifiProductDto p, String deviceType) {
         if (!"Y".equals(p.getSaleYn()) || !"Y".equals(p.getTugeActive()) || p.getCategoryId() == null || p.getSettlementUsd() == null) return false;
-        if (StringUtils.isBlank(p.getDeviceType()) || StringUtils.isBlank(device.getDeviceType())) return true;
-        return Arrays.asList(p.getDeviceType().replace(" ", "").split(",")).contains(device.getDeviceType().replace(" ", ""));
+        if (StringUtils.isBlank(p.getDeviceType()) || StringUtils.isBlank(deviceType)) return true;
+        return Arrays.asList(p.getDeviceType().replace(" ", "").split(",")).contains(deviceType.replace(" ", ""));
+    }
+
+    /** 내 장비의 기종. 로그인 없이 보는 요금표(member, sn 둘 다 null)는 기준 기종 */
+    private String deviceType(WifiMemberDto member, String sn) {
+        return member == null && sn == null ? publicDeviceType : ownDevice(member, sn).getDeviceType();
     }
 
     /* ===================== 주문 / 결제 ===================== */
@@ -297,7 +305,7 @@ public class WifiServiceImpl implements WifiService {
     public Map<String, Object> createOrder(WifiMemberDto member, String sn, String productCode, int period, int usePoint, String startDate) {
         WifiDeviceDto device = ownDevice(member, sn);
         WifiProductDto product = productCode == null ? null : wifiMapper.findProduct(productCode);
-        if (product == null || !isSellable(product, device)) throw new WifiException("판매 중인 상품이 아닙니다.");
+        if (product == null || !isSellable(product, device.getDeviceType())) throw new WifiException("판매 중인 상품이 아닙니다.");
 
         // 기간: 선택 가능 상품은 [최소, 최대] 범위, 나머지는 1 고정. 금액은 서버가 나라 가격정책으로 계산
         if (product.isPeriodSelectable()) {

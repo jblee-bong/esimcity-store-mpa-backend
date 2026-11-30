@@ -81,7 +81,7 @@ public class MakeResetTimeUtil {
                         }
                     }
                 }else if(apiPurchaseItem.getApiPurchaseItemType().equals(ApiType.ESIMACCESS.name())){
-                    result = " 00:00(현지 시간) 충전되며, 이용 일수는 활성화 시점부터 24시간 단위로 계산됩니다.";
+                    result = " 활성화 시점부터 24시간마다 충전되며, 이용 일수는 활성화 시점부터 24시간 단위로 계산됩니다."; // esimaccess 답변(2026-11): 현지 0시가 아니라 활성화 후 24시간마다
                 }
             }else{
 
@@ -202,7 +202,7 @@ public class MakeResetTimeUtil {
                         }
                     }
                 }else if(apiPurchaseItem.getApiPurchaseItemType().equals(ApiType.ESIMACCESS.name())){
-                    result = " 00:00(현지 시간) 충전되며, 이용 일수는 활성화 시점부터 24시간 단위로 계산됩니다.";
+                    result = " 활성화 시점부터 24시간마다 충전되며, 이용 일수는 활성화 시점부터 24시간 단위로 계산됩니다."; // esimaccess 답변(2026-11): 현지 0시가 아니라 활성화 후 24시간마다
                 }
             }else{
                 if(apiPurchaseItem.getApiPurchaseItemType().equals(ApiType.TSIM.name())){
