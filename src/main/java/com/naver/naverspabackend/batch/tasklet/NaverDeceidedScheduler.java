@@ -59,6 +59,8 @@ public class NaverDeceidedScheduler {
                 naverDeceided.processNaverStore(storeDto);
             }else if(storeDto.getPlatform().equals("coupang")){
                 //coupnagChangeStatus.processCoupangStore(storeDto);
+            }else if(storeDto.getPlatform().equals("shop")){
+                // 자사몰: 네이버·쿠팡 API 없음. 주문·발급은 ShopOrderService / NaverSmsTasklet 이 처리
             }else{
                 log.warn("지원하지 않는 플랫폼: {} - Store ID: {}, Store Name: {}", storeDto.getPlatform(), storeDto.getId(), storeDto.getStoreName());
             }

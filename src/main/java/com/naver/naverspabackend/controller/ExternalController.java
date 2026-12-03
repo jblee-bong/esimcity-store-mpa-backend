@@ -1,5 +1,7 @@
 package com.naver.naverspabackend.controller;
 
+import com.naver.naverspabackend.service.shop.ShopOrderService;
+
 import com.naver.naverspabackend.dto.ApiPurchaseItemDto;
 import com.naver.naverspabackend.dto.OrderDto;
 import com.naver.naverspabackend.dto.StoreDto;
@@ -69,6 +71,12 @@ public class ExternalController {
     private WifiService wifiService;
     @Value("${wifi.appUrl:https://www.esimcity.co.kr/wifi}")
     private String wifiAppUrl;
+
+    @Value("${shop.appUrl:https://www.esimcity.co.kr/shop}")
+    private String shopAppUrl;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private ShopOrderService shopOrderService;
 
     @GetMapping("/esim/install")
     public String esimInstall(Model model, @RequestParam(name = "token", required = true) String token) {
@@ -240,6 +248,13 @@ public class ExternalController {
             }
             String orderNo = wifiService.capturePayment(transactionId, wifiOrderNo, data.get("amount"));
             return "redirect:" + wifiAppUrl + "/result?orderNo=" + orderNo; // React 결과 화면
+        }
+        // 자사몰 주문번호와 같은 SH 로 시작하는 eSIM 충전 결제번호(자사몰 주문 order_id + 난수)가 있어서, 실제 자사몰 주문일 때만
+        String shopOrderNo = shopOrderService.isShopOrder(orderNumber) ? orderNumber : shopOrderService.isShopOrder(data.get("sh")) ? data.get("sh") : null;
+        if (shopOrderNo != null) { // 자사몰 eSIM
+            String transactionId = data.get("transactionId");
+            if (transactionId != null && !transactionId.isEmpty()) shopOrderService.capturePayment(transactionId, shopOrderNo, data.get("amount"));
+            return "redirect:" + shopAppUrl + "/order/" + shopOrderNo; // 결제 취소면 주문은 PAY_READY 그대로, 결과 화면에서 안내
         }
         payUpService.captureOrder(model,data.get("transactionId"),data.get("orderNumber"),data.get("amount"));
         if(model.getAttribute("topupType")!=null && model.getAttribute("topupType").equals(ApiType.TUGE.name())){

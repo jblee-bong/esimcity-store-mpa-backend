@@ -68,6 +68,7 @@ public class SecurityConfig extends WebSecurityConfigurerAdapter {
             .antMatchers("/auth/**").authenticated()
             .antMatchers("/code/**").authenticated()
             .antMatchers("/wifi-admin/**").hasAuthority("ROLE_ADMIN")
+            .antMatchers("/shop-admin/**").hasAuthority("ROLE_ADMIN")
             .anyRequest().permitAll()
             // JwtFilter 를 addFilterBefore 로 등록했던 JwtSecurityConfig 클래스를 적용
             .and()

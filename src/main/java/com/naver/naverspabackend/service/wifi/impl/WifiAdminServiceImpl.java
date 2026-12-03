@@ -55,6 +55,9 @@ public class WifiAdminServiceImpl implements WifiAdminService {
     @Autowired
     private WifiSmsSender smsSender;
 
+    /** 페이업 수수료 1.8% + 부가세 = 1.98% (OrderController·ShopAdminController 와 같은 값) */
+    @Value("${payup.feeRate:0.0198}")
+    private double feeRate;
     @Value("${wifi.pointValidDays:365}")
     private int pointValidDays;
     @Value("${wifi.appUrl:https://www.esimcity.co.kr/wifi}")
@@ -479,9 +482,53 @@ public class WifiAdminServiceImpl implements WifiAdminService {
     public Map<String, Object> orderList(Map<String, Object> param) {
         paging(param);
         Map<String, Object> r = new HashMap<>();
-        r.put("list", wifiMapper.adminOrderList(param));
+        double rate = exchangeRate(); // 원가(원)를 저장하기 전 주문만 현재 환율로
+        param.put("rate", rate);
+        List<WifiOrderDto> list = wifiMapper.adminOrderList(param);
+        for (WifiOrderDto o : list) {
+            int[] p = profit(o.getPayKrw() - o.getRefundKrw(), costKrw(o, rate));
+            o.setFeeKrw(p[0]);
+            o.setSettleKrw(p[1]);
+            o.setCostKrw(p[2]);
+            o.setProfitKrw(p[3]);
+        }
+        r.put("list", list);
         r.put("total", wifiMapper.adminOrderCount(param));
+        // 검색 조건 전체 합계 (결제 전·결제 실패 제외)
+        Map<String, Object> s = wifiMapper.adminOrderSum(param);
+        int[] p = profit(num(s, "netKrw"), num(s, "costKrw"));
+        Map<String, Object> sum = new HashMap<>();
+        sum.put("count", num(s, "cnt"));
+        sum.put("netKrw", (int) num(s, "netKrw"));
+        sum.put("pointKrw", (int) num(s, "pointKrw"));
+        sum.put("feeKrw", p[0]);
+        sum.put("settleKrw", p[1]);
+        sum.put("costKrw", p[2]);
+        sum.put("profitKrw", p[3]);
+        r.put("sum", sum);
+        r.put("feeRate", feeRate);
+        r.put("rate", rate);
         return r;
+    }
+
+    /** 원가(원): 충전 완료 주문만. 전액 환불(REFUNDED)·TUGE 취소는 0 (TUGE 에 수동 취소해 비용 회수했다고 봄). 저장값 없으면 현재 환율 */
+    static int costKrw(WifiOrderDto o, double rate) {
+        if (!"DONE".equals(o.getTopupStatus()) || "REFUNDED".equals(o.getPaymentStatus()) || o.getTugeCancelDt() != null) return 0;
+        if (o.getCostKrw() != null) return o.getCostKrw();
+        return o.getSettlementUsd() == null ? 0 : (int) Math.round(o.getSettlementUsd().doubleValue() * rate);
+    }
+
+    /** [수수료, 정산가, 원가, 순익] (원). 순익은 현금 기준: 포인트로 낸 부분은 매출에 안 들어가고 원가만 잡힘 */
+    int[] profit(double netKrw, double costKrw) {
+        int fee = (int) Math.round(netKrw * feeRate);
+        int settle = (int) netKrw - fee;
+        int cost = (int) Math.round(costKrw);
+        return new int[] {fee, settle, cost, settle - cost};
+    }
+
+    private static double num(Map<String, Object> m, String k) {
+        Object v = m == null ? null : m.get(k);
+        return v instanceof Number ? ((Number) v).doubleValue() : 0;
     }
 
     @Override

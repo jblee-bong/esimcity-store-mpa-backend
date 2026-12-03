@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>결제하기 - 포켓와이파이 충전</title>
+  <title th:text="${pageTitle} ?: '결제하기 - 포켓와이파이 충전'">결제하기</title>
   <script th:src="${sdkUrl}"></script>
   <style>
     body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; background: #f5f6f8; color: #1a1d21; }

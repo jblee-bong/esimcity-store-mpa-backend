@@ -23,6 +23,8 @@ public class WifiOrderDto {
     private int payKrw;
     private int earnPoint;          // 충전 완료 시 적립된 포인트
     private BigDecimal settlementUsd;
+    private BigDecimal usdRate;     // 주문 시점 환율 (원/$)
+    private Integer costKrw;        // 주문 시점 원가(원) = settlementUsd × usdRate. 예전 주문은 null
     private String paymentStatus;   // PAY_READY/PAID/POINT_ONLY/PAY_FAILED/REFUNDED/PARTIAL_REFUNDED/REFUND_FAILED
     private String topupStatus;     // READY/RETRY/DONE/FAILED
     private String refundStatus;    // null/REQUESTED/DONE/REJECTED
@@ -44,4 +46,8 @@ public class WifiOrderDto {
     private String lastError;
     private Date registDt;
     private Date modifyDt;
+    // 관리자 목록 계산값 (DB 컬럼 아님)
+    private Integer feeKrw;
+    private Integer settleKrw;
+    private Integer profitKrw;
 }

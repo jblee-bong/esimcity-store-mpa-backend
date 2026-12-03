@@ -20,6 +20,7 @@ import static com.naver.naverspabackend.service.wifi.WifiSmsSender.params;
 import static com.naver.naverspabackend.service.wifi.WifiSmsSender.won;
 import com.naver.naverspabackend.util.TugeDeviceUtil;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.security.SecureRandom;
 import java.text.SimpleDateFormat;
 import java.time.LocalDate;
@@ -335,6 +336,11 @@ public class WifiServiceImpl implements WifiService {
         order.setPayKrw(total - point);
         order.setSettlementUsd(product.getSettlementUsd() == null ? null
             : product.getSettlementUsd().multiply(BigDecimal.valueOf(period)));
+        if (order.getSettlementUsd() != null) { // 순익 계산용: 주문 시점 환율로 원가 고정
+            BigDecimal rate = BigDecimal.valueOf(pricing.usdRate());
+            order.setUsdRate(rate);
+            order.setCostKrw(order.getSettlementUsd().multiply(rate).setScale(0, RoundingMode.HALF_UP).intValue());
+        }
         order.setPaymentStatus(order.getPayKrw() == 0 ? "POINT_ONLY" : "PAY_READY");
         order.setTopupStatus("READY");
         wifiMapper.insertOrder(order);

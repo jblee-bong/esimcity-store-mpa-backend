@@ -119,7 +119,10 @@ class WifiCountriesTest {
         List<?> full = (List<?>) r.get("full");
         assertEquals(2, full.size());
         assertEquals("EU-CHEAP", ((WifiProductDto) full.get(0)).getProductCode()); // 싼 순
-        assertTrue(((List<?>) r.get("partial")).isEmpty());
+        // 다 되는 요금제가 있어도 "나눠서 사기"(일부 나라만 되는 요금제)는 따로 보여 줌
+        List<?> partial = (List<?>) r.get("partial");
+        assertEquals(1, partial.size());
+        assertEquals("FR", ((WifiProductDto) partial.get(0)).getProductCode());
     }
 
     @Test

@@ -139,6 +139,11 @@ public class NaverSmsTasklet implements Tasklet {
             log.info("matchInfo 없음");
             return;
         }
+        // 자사몰 주문: 공급사 상품·일수는 손님이 고른 주문 값. MatchInfo 는 발송 템플릿으로만 씀
+        if ("shop".equals(storeDto.getPlatform())) {
+            matchInfoDto.setEsimProductId(orderDto.getEsimProductId());
+            matchInfoDto.setEsimProductDays(orderDto.getEsimProductDays());
+        }
 
         String sendMethod = matchInfoDto.getSendMethod();
         String ordererTel = orderDto.getOrdererTel();

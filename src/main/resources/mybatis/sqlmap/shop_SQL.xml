@@ -1,0 +1,653 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.naver.naverspabackend.mybatis.mapper.ShopMapper">
+
+    <!-- 자사몰 상품: SHOP 채널 -->
+    <sql id="listingFrom">
+        FROM TB_CHANNEL_LISTING l
+        JOIN TB_CHANNEL ch ON ch.id = l.channel_id AND ch.code = 'SHOP'
+        JOIN TB_CATALOG_PRODUCT cp ON cp.id = l.product_id AND cp.use_yn = 'Y'
+    </sql>
+    <!-- 보이는 조건: 노출 ON + 판매중(스마트스토어에서 복사해 온 상태값) -->
+    <sql id="listingVisible">
+        l.visible_yn = 'Y' AND l.status_type = 'SALE'
+    </sql>
+
+    <!-- 원가 행 (공급사가 내린 상품은 매일 새벽 갱신 때 사라짐). 기존 테이블이라 문자셋·정렬이 달라도 비교되게 한 번만 변환.
+         GROUP BY 로 묶어 두면 MariaDB 가 임시 표 + 키로 만들어서 1만 건 넘는 옵션과 조인해도 빠름 -->
+    <sql id="costTable">
+        (SELECT CAST(CASE api_purchase_item_type WHEN 'TSIM' THEN '03' WHEN 'TUGE' THEN '05' WHEN 'WORLDMOVE' THEN '06' WHEN 'ESIMACCESS' THEN '07' END
+                     AS CHAR(10) CHARACTER SET utf8mb4) COLLATE utf8mb4_general_ci AS esim_type,
+                CONVERT(api_purchase_item_procut_id USING utf8mb4) COLLATE utf8mb4_general_ci AS api_id,
+                MAX(api_purchase_item_is_daily) AS daily, MAX(api_purchase_item_days) AS days,
+                MAX(api_purchase_slow_speed) AS slow_speed, MAX(api_purchase_is_charge) AS chargeable,
+                MAX(api_purchase_active_type) AS active_type,
+                MAX(CAST(NULLIF(api_purchase_krw_price, '') AS DECIMAL(14,4))) AS cost_krw,
+                MAX(CAST(NULLIF(api_purchase_origin_krw_price, '') AS DECIMAL(14,4))) AS origin_krw,
+                MAX(CAST(NULLIF(api_purchase_price, '') AS DECIMAL(18,6))) AS raw_price
+         FROM TB_API_PURCHASE_ITEM
+         GROUP BY api_purchase_item_type, api_purchase_item_procut_id)
+    </sql>
+    <!-- 공급사 이름을 MatchInfo 코드(03/05/06/07)로 바꿔 두고 컬럼끼리 비교해야 임시 표 키를 씀 (식으로 비교하면 1만×2만 전체 비교) -->
+    <sql id="costOn">
+        a.esim_type = sk.esim_type AND a.api_id = sk.esim_product_id
+    </sql>
+
+    <!-- 팔 수 있는 옵션: 옵션 ON + SKU 사용 + 발급 연결 + 원가 행 있음. 가격은 ShopPricing 이 계산 (ls.price 있으면 고정 가격) -->
+    <sql id="sellableSkuJoin">
+        JOIN TB_CHANNEL_LISTING_SKU ls ON ls.listing_id = l.id AND ls.usable = 1
+        JOIN TB_CATALOG_SKU sk ON sk.id = ls.sku_id AND sk.use_yn = 'Y'
+        JOIN <include refid="costTable"/> a ON <include refid="costOn"/>
+    </sql>
+
+    <!-- ShopPricing 입력: 상품 코드(상품별 규칙), 공급사 코드, 데일리, 원가 표 일수, 데일리 일수, 원가(가중치 포함/실제/공급사 통화), 고정 가격 -->
+    <sql id="priceCols">
+        cp.code, sk.esim_type AS esimType, a.daily, a.days, sk.esim_product_days AS esimProductDays, sk.min_days AS minDays, sk.max_days AS maxDays,
+        a.cost_krw AS costKrw, a.origin_krw AS originKrw, a.raw_price AS rawPrice, ls.price
+    </sql>
+    <!-- 화면 탭: 관리자가 정한 값(무제한 등), 없으면 공급사 데일리 여부 -->
+    <sql id="planTypeCol">
+        COALESCE(sk.plan_type, CASE WHEN a.daily = 1 THEN 'DAILY' ELSE 'TOTAL' END) AS planType
+    </sql>
+
+    <!-- ===== 자사몰 (공개) ===== -->
+
+    <!-- 목록: 팔 수 있는 옵션이 하나도 없으면 안 나옴. 최저가는 selectPriceRows + ShopPricing -->
+    <select id="selectProducts" resultType="map">
+        SELECT cp.code, l.name, l.image_url AS imageUrl, cp.category_id AS categoryId,
+               (SELECT ROUND(AVG(rv.rating), 1) FROM TB_SHOP_REVIEW rv WHERE rv.product_code = cp.code AND rv.visible_yn = 'Y') AS ratingAvg,
+               (SELECT COUNT(*) FROM TB_SHOP_REVIEW rv WHERE rv.product_code = cp.code AND rv.visible_yn = 'Y') AS reviewCount,
+               (SELECT GROUP_CONCAT(s.plan_type ORDER BY s.plan_type) FROM TB_ESIM_SPEC s WHERE s.seller_code = cp.code) AS planTypes,
+               (SELECT MAX(s.title) FROM TB_ESIM_SPEC s WHERE s.seller_code = cp.code) AS title
+        <include refid="listingFrom"/>
+        <include refid="sellableSkuJoin"/>
+        WHERE <include refid="listingVisible"/>
+        <if test="q != null and q != ''">
+            AND (l.name LIKE CONCAT('%', #{q}, '%') OR cp.code LIKE CONCAT('%', #{q}, '%')
+                 OR EXISTS (SELECT 1 FROM TB_ESIM_SPEC s WHERE s.seller_code = cp.code AND s.title LIKE CONCAT('%', #{q}, '%')))
+        </if>
+        GROUP BY cp.id, cp.code, l.name, l.image_url, cp.category_id
+        ORDER BY l.name
+    </select>
+
+    <!-- 가격 계산용 옵션 줄 (visibleOnly: 자사몰에 보이는 상품만, 아니면 자사몰 상품 전체) -->
+    <select id="selectPriceRows" resultType="map">
+        SELECT l.id AS listingId, <include refid="priceCols"/>
+        <include refid="listingFrom"/>
+        <include refid="sellableSkuJoin"/>
+        <if test="visibleOnly">WHERE <include refid="listingVisible"/></if>
+    </select>
+
+    <select id="selectProduct" resultType="map">
+        SELECT cp.code, cp.product_type AS productType, l.name, l.image_url AS imageUrl
+        <include refid="listingFrom"/>
+        WHERE <include refid="listingVisible"/> AND cp.code = #{code}
+        LIMIT 1
+    </select>
+
+    <select id="selectSkus" resultType="map">
+        SELECT sk.id AS skuId, ls.id AS listingSkuId, sk.esim_product_id AS esimProductId,
+               sk.option_name1 AS optionName1, sk.option_name2 AS optionName2,
+               sk.option_name3 AS optionName3, sk.option_name4 AS optionName4, <include refid="priceCols"/>,
+               a.slow_speed AS slowSpeed, a.chargeable, <include refid="planTypeCol"/>,
+               a.active_type = 1 AS installStarts
+        <include refid="listingFrom"/>
+        <include refid="sellableSkuJoin"/>
+        WHERE <include refid="listingVisible"/> AND cp.code = #{code}
+        ORDER BY sk.id
+    </select>
+
+    <select id="selectSpecs" resultType="map">
+        SELECT plan_type AS planType, title, carrier, network, day_count AS dayCount, data_reset AS dataReset,
+               topup, after_quota AS afterQuota, install_where AS installWhere, valid_period AS validPeriod,
+               local_number AS localNumber, call_sms AS callSms, hotspot, usage_check AS usageCheck
+        FROM TB_ESIM_SPEC WHERE seller_code = #{code}
+        ORDER BY plan_type
+    </select>
+
+    <!-- ===== 관리자 ===== -->
+
+    <!-- 자사몰 상품 전체 (숨김·판매중지 포함) + 옵션 수 / 팔 수 있는 옵션 수 / 원가 없는 옵션 수 / 스펙 유무 -->
+    <select id="adminSelectProducts" resultType="map">
+        SELECT l.id AS listingId, cp.code, l.name, l.image_url AS imageUrl, l.status_type AS statusType, l.visible_yn AS visibleYn,
+               cp.category_id AS categoryId, cp.review_text_rate AS reviewTextRate, cp.review_photo_rate AS reviewPhotoRate,
+               cp.review_min_point AS reviewMinPoint, cp.review_max_point AS reviewMaxPoint,
+               COUNT(ls.id) AS skuCount,
+               SUM(ls.usable = 1) AS usableCount,
+               SUM(ls.usable = 1 AND sk.use_yn = 'Y' AND a.api_id IS NOT NULL) AS sellableCount,
+               SUM(ls.usable = 1 AND sk.esim_product_id IS NOT NULL AND a.api_id IS NULL) AS noCostCount,
+               SUM(ls.price IS NOT NULL) AS fixedPriceCount,
+               EXISTS (SELECT 1 FROM TB_ESIM_SPEC s WHERE s.seller_code = cp.code) AS hasSpec
+        <include refid="listingFrom"/>
+        LEFT JOIN TB_CHANNEL_LISTING_SKU ls ON ls.listing_id = l.id
+        LEFT JOIN TB_CATALOG_SKU sk ON sk.id = ls.sku_id
+        LEFT JOIN <include refid="costTable"/> a ON <include refid="costOn"/>
+        <where>
+            cp.product_type = 'ESIM'
+            <if test="q != null and q != ''">
+                AND
+                (l.name LIKE CONCAT('%', #{q}, '%') OR cp.code LIKE CONCAT('%', #{q}, '%'))
+            </if>
+        </where>
+        GROUP BY l.id, cp.code, l.name, l.image_url, l.status_type, l.visible_yn, cp.category_id,
+                 cp.review_text_rate, cp.review_photo_rate, cp.review_min_point, cp.review_max_point
+        ORDER BY l.visible_yn DESC, l.status_type = 'SALE' DESC, cp.code
+    </select>
+
+    <select id="adminSelectSkus" resultType="map">
+        SELECT ls.id AS listingSkuId, sk.option_name1 AS optionName1, sk.option_name2 AS optionName2,
+               sk.option_name3 AS optionName3, sk.option_name4 AS optionName4, ls.usable,
+               sk.esim_product_id AS esimProductId, <include refid="priceCols"/>,
+               a.api_id IS NOT NULL AS hasCost, <include refid="planTypeCol"/>, sk.plan_type AS planTypeOverride
+        FROM TB_CHANNEL_LISTING_SKU ls
+        JOIN TB_CHANNEL_LISTING l ON l.id = ls.listing_id
+        JOIN TB_CHANNEL ch ON ch.id = l.channel_id AND ch.code = 'SHOP'
+        JOIN TB_CATALOG_SKU sk ON sk.id = ls.sku_id
+        JOIN TB_CATALOG_PRODUCT cp ON cp.id = l.product_id
+        LEFT JOIN <include refid="costTable"/> a ON <include refid="costOn"/>
+        WHERE ls.listing_id = #{listingId}
+        ORDER BY sk.id
+    </select>
+
+    <!-- SHOP 채널 행만 바꿈 (스마트스토어 행은 건드리지 않음) -->
+    <update id="adminUpdateVisible">
+        UPDATE TB_CHANNEL_LISTING l JOIN TB_CHANNEL ch ON ch.id = l.channel_id AND ch.code = 'SHOP'
+        SET l.visible_yn = #{visibleYn}
+        WHERE l.id = #{listingId}
+    </update>
+
+    <!-- 자사몰 상품명·이미지 (자사몰 판매처 행만. 판매자코드는 스펙 연결 키라 안 바꿈) -->
+    <update id="adminUpdateListing">
+        UPDATE TB_CHANNEL_LISTING l JOIN TB_CHANNEL ch ON ch.id = l.channel_id AND ch.code = 'SHOP'
+        JOIN TB_CATALOG_PRODUCT cp ON cp.id = l.product_id
+        SET l.name = #{name}, l.image_url = #{imageUrl}, cp.category_id = #{categoryId}
+        WHERE l.id = #{listingId}
+    </update>
+
+    <!-- 옵션 수정: 자사몰 가격(판매처 행) + 옵션명·발급 연결(상품 마스터 SKU) 을 한 문장으로 (둘 중 하나만 바뀌는 일 없게).
+         SKU 는 스마트스토어 행과 같이 쓰지만 스마트스토어 주문은 아직 MatchInfo 를 보므로 영향 없음 -->
+    <update id="adminUpdateSku">
+        UPDATE TB_CHANNEL_LISTING_SKU ls
+        JOIN TB_CHANNEL_LISTING l ON l.id = ls.listing_id
+        JOIN TB_CHANNEL ch ON ch.id = l.channel_id AND ch.code = 'SHOP'
+        JOIN TB_CATALOG_SKU sk ON sk.id = ls.sku_id
+        SET ls.price = #{price},
+            sk.option_name1 = #{optionName1}, sk.option_name2 = #{optionName2},
+            sk.option_name3 = #{optionName3}, sk.option_name4 = #{optionName4},
+            sk.option_key = CONCAT_WS('|', IFNULL(#{optionName1}, ''), IFNULL(#{optionName2}, ''), IFNULL(#{optionName3}, ''), IFNULL(#{optionName4}, '')),
+            sk.esim_type = #{esimType}, sk.esim_product_id = #{esimProductId}, sk.esim_product_days = #{esimProductDays},
+            sk.min_days = #{minDays}, sk.max_days = #{maxDays}, sk.plan_type = #{planType}
+        WHERE ls.id = #{listingSkuId}
+    </update>
+
+    <!-- 자동 가격으로: 상품마다 제일 싼 고정 가격 옵션 1개는 그대로 두고 나머지 고정 가격을 지움 (스마트스토어 doPriceChange 와 같이).
+         listingId 가 없으면 자사몰 전체 -->
+    <update id="adminClearFixedPrices">
+        UPDATE TB_CHANNEL_LISTING_SKU ls
+        JOIN TB_CHANNEL_LISTING l ON l.id = ls.listing_id
+        JOIN TB_CHANNEL ch ON ch.id = l.channel_id AND ch.code = 'SHOP'
+        LEFT JOIN (
+            SELECT x.listing_id, MIN(x.id) AS keep_id
+            FROM TB_CHANNEL_LISTING_SKU x
+            JOIN (SELECT listing_id, MIN(price) AS min_price FROM TB_CHANNEL_LISTING_SKU WHERE price IS NOT NULL GROUP BY listing_id) m
+              ON m.listing_id = x.listing_id AND x.price = m.min_price
+            GROUP BY x.listing_id
+        ) k ON k.listing_id = ls.listing_id
+        SET ls.price = NULL
+        WHERE ls.price IS NOT NULL AND (k.keep_id IS NULL OR ls.id &lt;&gt; k.keep_id)
+        <if test="listingId != null">AND ls.listing_id = #{listingId}</if>
+    </update>
+
+    <!-- ===== 가격 규칙: 스마트스토어와 같은 TB_ESIM_PRICE(공급사) / TB_ESIM_PRICE_PRODUCT(상품) ===== -->
+    <select id="selectPriceRules" resultType="map">
+        SELECT type, exchange_rate AS exchangeRate, exchange_weight AS exchangeWeight,
+               weight1, weight2, weight3, weight4, weight5, shop_discount AS shopDiscount
+        FROM TB_ESIM_PRICE
+        ORDER BY FIELD(type, 'ESIMACCESS', 'WORLDMOVE', 'TUGE', 'TSIM'), type
+    </select>
+
+    <!-- 상품별 규칙을 자사몰 상품 코드로 (TB_ESIM_PRICE_PRODUCT 는 스마트스토어 상품번호 기준) -->
+    <select id="selectPriceProductRules" resultType="map">
+        SELECT pp.origin_product_no AS originProductNo, MAX(cp.code) AS code, MAX(l.name) AS name,
+               pp.exchange_rate AS exchangeRate, pp.weight1, pp.weight2, pp.weight3, pp.weight4, pp.weight5
+        FROM TB_ESIM_PRICE_PRODUCT pp
+        LEFT JOIN TB_CHANNEL_LISTING l ON l.external_product_no = pp.origin_product_no
+        LEFT JOIN TB_CHANNEL ch ON ch.id = l.channel_id
+        LEFT JOIN TB_CATALOG_PRODUCT cp ON cp.id = l.product_id
+        WHERE ch.code IS NULL OR ch.code &lt;&gt; 'SHOP'
+        GROUP BY pp.origin_product_no, pp.exchange_rate, pp.weight1, pp.weight2, pp.weight3, pp.weight4, pp.weight5
+        ORDER BY code
+    </select>
+
+    <update id="adminSavePriceRule">
+        UPDATE TB_ESIM_PRICE
+        SET exchange_rate = #{exchangeRate}, exchange_weight = #{exchangeWeight},
+            weight1 = #{weight1}, weight2 = #{weight2}, weight3 = #{weight3}, weight4 = #{weight4}, weight5 = #{weight5},
+            shop_discount = #{shopDiscount}
+        WHERE type = #{type}
+    </update>
+
+    <insert id="adminSavePriceProductRule">
+        INSERT INTO TB_ESIM_PRICE_PRODUCT (origin_product_no, exchange_rate, weight1, weight2, weight3, weight4, weight5)
+        VALUES (#{originProductNo}, #{exchangeRate}, #{weight1}, #{weight2}, #{weight3}, #{weight4}, #{weight5})
+        ON DUPLICATE KEY UPDATE exchange_rate = VALUES(exchange_rate), weight1 = VALUES(weight1), weight2 = VALUES(weight2),
+            weight3 = VALUES(weight3), weight4 = VALUES(weight4), weight5 = VALUES(weight5)
+    </insert>
+
+    <delete id="adminDeletePriceProductRule">
+        DELETE FROM TB_ESIM_PRICE_PRODUCT WHERE origin_product_no = #{originProductNo}
+    </delete>
+
+    <!-- 상품별 규칙 추가용: 자사몰 상품 코드 → 스마트스토어 상품번호 -->
+    <select id="selectOriginProductNo" resultType="long">
+        SELECT MIN(l.external_product_no)
+        FROM TB_CHANNEL_LISTING l
+        JOIN TB_CHANNEL ch ON ch.id = l.channel_id AND ch.code &lt;&gt; 'SHOP'
+        JOIN TB_CATALOG_PRODUCT cp ON cp.id = l.product_id
+        WHERE cp.code = #{code}
+    </select>
+
+    <!-- ===== 등록 ===== -->
+
+    <!-- 새 상품: 상품 마스터 + 자사몰 판매처 행 (처음엔 숨김) -->
+    <insert id="adminInsertProduct">
+        INSERT INTO TB_CATALOG_PRODUCT (product_type, code, name, ship_krw) VALUES (#{productType}, #{code}, #{name}, IF(#{productType} = 'DEVICE', 4000, 0))
+    </insert>
+    <insert id="adminInsertShopListing">
+        INSERT INTO TB_CHANNEL_LISTING (channel_id, product_id, external_product_no, name, image_url, status_type, visible_yn)
+        SELECT ch.id, cp.id, NULL, #{name}, #{imageUrl}, 'SALE', 'N'
+        FROM TB_CHANNEL ch JOIN TB_CATALOG_PRODUCT cp ON cp.code = #{code}
+        WHERE ch.code = 'SHOP'
+    </insert>
+
+    <!-- 새 옵션: 상품 마스터 SKU (같은 상품에 같은 옵션명이면 키 중복 오류) + 자사몰 판매처 옵션 -->
+    <insert id="adminInsertSku">
+        INSERT INTO TB_CATALOG_SKU (product_id, option_key, option_name1, option_name2, option_name3, option_name4, esim_type, esim_product_id, esim_product_days, min_days, max_days)
+        SELECT l.product_id,
+               CONCAT_WS('|', IFNULL(#{optionName1}, ''), IFNULL(#{optionName2}, ''), IFNULL(#{optionName3}, ''), IFNULL(#{optionName4}, '')),
+               #{optionName1}, #{optionName2}, #{optionName3}, #{optionName4}, #{esimType}, #{esimProductId}, #{esimProductDays}, #{minDays}, #{maxDays}
+        FROM TB_CHANNEL_LISTING l JOIN TB_CHANNEL ch ON ch.id = l.channel_id AND ch.code = 'SHOP'
+        WHERE l.id = #{listingId}
+    </insert>
+    <insert id="adminInsertShopSku">
+        INSERT INTO TB_CHANNEL_LISTING_SKU (listing_id, sku_id, external_option_id, price, usable)
+        SELECT l.id, sk.id, NULL, #{price}, 1
+        FROM TB_CHANNEL_LISTING l
+        JOIN TB_CATALOG_SKU sk ON sk.product_id = l.product_id
+         AND sk.option_key = CONCAT_WS('|', IFNULL(#{optionName1}, ''), IFNULL(#{optionName2}, ''), IFNULL(#{optionName3}, ''), IFNULL(#{optionName4}, ''))
+        WHERE l.id = #{listingId}
+    </insert>
+
+    <!-- 옵션 추가용 공급사 상품 검색 (원가 표) -->
+    <select id="adminSearchApiItems" resultType="map">
+        SELECT api_purchase_item_type AS type, api_purchase_item_procut_id AS productId,
+               api_purchase_item_description AS description, api_purchase_item_days AS days,
+               api_purchase_item_is_daily AS daily, api_purchase_cover_domain_code AS country,
+               api_purchase_data_total AS dataTotal, api_purchase_data_unit AS dataUnit,
+               ROUND(CAST(NULLIF(api_purchase_origin_krw_price, '') AS DECIMAL(14,2))) AS costKrw
+        FROM TB_API_PURCHASE_ITEM
+        WHERE api_purchase_item_type = #{type}
+        <if test="q != null and q != ''">
+            AND (api_purchase_item_procut_id LIKE CONCAT('%', #{q}, '%')
+                 OR LOWER(api_purchase_item_description) LIKE CONCAT('%', LOWER(#{q}), '%')
+                 OR LOWER(api_purchase_cover_domain_code) LIKE CONCAT('%', LOWER(#{q}), '%'))
+        </if>
+        ORDER BY api_purchase_item_description
+        LIMIT 300
+    </select>
+
+    <!-- 스펙 저장 (상품 코드 + 데일리/총량제 한 줄) -->
+    <insert id="adminSaveSpec">
+        INSERT INTO TB_ESIM_SPEC (seller_code, plan_type, title, carrier, network, day_count, data_reset, topup, after_quota,
+                                  install_where, valid_period, local_number, call_sms, hotspot, usage_check)
+        VALUES (#{code}, #{planType}, #{title}, #{carrier}, #{network}, #{dayCount}, #{dataReset}, #{topup}, #{afterQuota},
+                #{installWhere}, #{validPeriod}, #{localNumber}, #{callSms}, #{hotspot}, #{usageCheck})
+        ON DUPLICATE KEY UPDATE title = VALUES(title), carrier = VALUES(carrier), network = VALUES(network),
+            day_count = VALUES(day_count), data_reset = VALUES(data_reset), topup = VALUES(topup), after_quota = VALUES(after_quota),
+            install_where = VALUES(install_where), valid_period = VALUES(valid_period), local_number = VALUES(local_number),
+            call_sms = VALUES(call_sms), hotspot = VALUES(hotspot), usage_check = VALUES(usage_check)
+    </insert>
+    <delete id="adminDeleteSpec">
+        DELETE FROM TB_ESIM_SPEC WHERE seller_code = #{code} AND plan_type = #{planType}
+    </delete>
+
+    <!-- ===== 주문 ===== -->
+    <insert id="insertOrder" parameterType="com.naver.naverspabackend.dto.ShopOrderDto" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO TB_SHOP_ORDER (order_no, member_id, listing_sku_id, sku_id, product_code, product_type, unit_count, product_name,
+                                   esim_type, esim_product_id, days, total_krw, ship_krw, point_used, pay_krw, earn_point, email, tel,
+                                   ship_name, ship_tel, ship_zip, ship_addr1, ship_addr2, ship_memo, ship_status, payment_status, issue_status)
+        VALUES (#{orderNo}, #{memberId}, #{listingSkuId}, #{skuId}, #{productCode}, #{productType}, #{unitCount}, #{productName},
+                #{esimType}, #{esimProductId}, #{days}, #{totalKrw}, #{shipKrw}, #{pointUsed}, #{payKrw}, #{earnPoint}, #{email}, #{tel},
+                #{shipName}, #{shipTel}, #{shipZip}, #{shipAddr1}, #{shipAddr2}, #{shipMemo}, #{shipStatus}, #{paymentStatus}, 'READY')
+    </insert>
+    <select id="findOrderByNo" resultType="com.naver.naverspabackend.dto.ShopOrderDto">
+        SELECT * FROM TB_SHOP_ORDER WHERE order_no = #{orderNo}
+    </select>
+    <select id="selectMemberOrders" resultType="com.naver.naverspabackend.dto.ShopOrderDto">
+        SELECT * FROM TB_SHOP_ORDER WHERE member_id = #{memberId} AND payment_status IN ('PAID', 'POINT_ONLY', 'PARTIAL_REFUNDED', 'REFUNDED', 'REFUND_FAILED')
+        ORDER BY id DESC LIMIT 50
+    </select>
+    <!-- 상태 전이는 이전 상태를 조건으로 (중복 콜백이면 0행) -->
+    <update id="changePaymentStatus">
+        UPDATE TB_SHOP_ORDER SET payment_status = #{to},
+            pg_transaction_id = IFNULL(#{transactionId}, pg_transaction_id),
+            paid_dt = CASE WHEN #{to} = 'PAID' THEN NOW() ELSE paid_dt END
+        WHERE id = #{id} AND payment_status = #{from}
+    </update>
+    <update id="updateIssue">
+        UPDATE TB_SHOP_ORDER SET issue_status = #{status}, issue_error = #{error} WHERE id = #{id}
+    </update>
+
+    <update id="adminUpdateSkuUsable">
+        UPDATE TB_CHANNEL_LISTING_SKU ls
+        JOIN TB_CHANNEL_LISTING l ON l.id = ls.listing_id
+        JOIN TB_CHANNEL ch ON ch.id = l.channel_id AND ch.code = 'SHOP'
+        SET ls.usable = #{usable}
+        WHERE ls.id = #{listingSkuId}
+    </update>
+
+    <!-- ===== 발급 (TB_ORDER 로 넘겨 NaverSmsTasklet 이 발급·발송) ===== -->
+    <select id="selectShopStoreId" resultType="java.lang.Long">
+        SELECT id FROM TB_STORE WHERE platform = 'shop' AND del_yn = 'N' ORDER BY id LIMIT 1
+    </select>
+    <!-- 발송 템플릿(MatchInfo): 이 SKU 의 스마트스토어 옵션 것 우선, 없으면 같은 공급사의 최근 eSIM 템플릿 -->
+    <select id="selectIssueTemplate" resultType="map">
+        SELECT mi.origin_product_no AS originProductNo, mi.option_id AS optionId
+        FROM TB_MATCH_INFO mi
+        LEFT JOIN (
+            SELECT l.external_product_no AS pno, ls.external_option_id AS oid
+            FROM TB_CHANNEL_LISTING_SKU ls
+            JOIN TB_CHANNEL_LISTING l ON l.id = ls.listing_id
+            WHERE ls.sku_id = #{skuId} AND ls.external_option_id IS NOT NULL
+        ) x ON x.pno = mi.origin_product_no AND x.oid = mi.option_id
+        WHERE mi.del_yn = 'N' AND mi.esimFlag = 'Y' AND mi.esim_type = #{esimType}
+        ORDER BY (x.oid IS NULL), mi.id DESC
+        LIMIT 1
+    </select>
+    <update id="updateTbOrderEsim">
+        UPDATE TB_ORDER SET esim_product_id = #{esimProductId}, esim_product_days = #{esimProductDays} WHERE id = #{id}
+    </update>
+    <update id="setTbOrderId">
+        UPDATE TB_SHOP_ORDER SET order_id = #{orderId} WHERE id = #{id}
+    </update>
+    <!-- 발급 결과 확인 대상: 결제 끝났고 아직 READY 인 주문 -->
+    <select id="selectIssuingOrders" resultType="map">
+        SELECT so.id, so.order_no AS orderNo, o.send_status AS sendStatus, o.esim_iccid AS esimIccid,
+               o.esim_api_request_id AS esimApiRequestId,
+               TIMESTAMPDIFF(MINUTE, COALESCE(so.paid_dt, so.regist_dt), NOW()) AS ageMin
+        FROM TB_SHOP_ORDER so
+        JOIN TB_ORDER o ON o.id = so.order_id
+        WHERE so.issue_status = 'READY' AND so.payment_status IN ('PAID', 'POINT_ONLY')
+    </select>
+
+    <!-- ===== 카테고리 (지역 > 나라·패키지) ===== -->
+    <select id="selectCategories" resultType="map">
+        SELECT id, parent_id AS parentId, name, sort, popular_yn = 'Y' AS popular
+        FROM TB_SHOP_CATEGORY WHERE use_yn = 'Y'
+        ORDER BY sort, name
+    </select>
+    <select id="adminSelectCategories" resultType="map">
+        SELECT c.id, c.parent_id AS parentId, c.name, c.sort, c.popular_yn AS popularYn, c.use_yn AS useYn,
+               (SELECT COUNT(*) FROM TB_CATALOG_PRODUCT p WHERE p.category_id = c.id) AS productCount
+        FROM TB_SHOP_CATEGORY c
+        ORDER BY c.sort, c.name
+    </select>
+    <insert id="adminInsertCategory">
+        INSERT INTO TB_SHOP_CATEGORY (parent_id, name, sort, popular_yn, use_yn)
+        VALUES (#{parentId}, #{name}, #{sort}, #{popularYn}, #{useYn})
+    </insert>
+    <update id="adminUpdateCategory">
+        UPDATE TB_SHOP_CATEGORY SET parent_id = #{parentId}, name = #{name}, sort = #{sort}, popular_yn = #{popularYn}, use_yn = #{useYn}
+        WHERE id = #{id}
+    </update>
+
+    <!-- ===== 환불 ===== -->
+    <!-- 손님 환불 신청: 결제 끝난 주문, 한 번만 -->
+    <update id="requestRefund">
+        UPDATE TB_SHOP_ORDER SET refund_status = 'REQUESTED', refund_reason = #{reason}, refund_request_dt = NOW()
+        WHERE id = #{id} AND member_id = #{memberId} AND refund_status IS NULL AND payment_status IN ('PAID', 'POINT_ONLY')
+    </update>
+    <!-- 환불 완료 (관리자 처리 / 발급 실패 자동 환불). 이전 상태·금액이 그대로일 때만 (중복 처리 막기) -->
+    <update id="completeRefund">
+        UPDATE TB_SHOP_ORDER SET payment_status = #{to}, refund_krw = #{totalKrw}, refund_point = #{totalPoint},
+            refund_status = 'DONE', refund_memo = #{memo}, refund_dt = NOW()
+        WHERE id = #{id} AND payment_status = #{from} AND refund_krw = #{prevKrw} AND refund_point = #{prevPoint}
+    </update>
+    <update id="rejectRefund">
+        UPDATE TB_SHOP_ORDER SET refund_status = 'REJECTED', refund_memo = #{memo}, refund_dt = NOW()
+        WHERE order_no = #{orderNo} AND refund_status = 'REQUESTED'
+    </update>
+    <!-- 관리자 주문 목록: 수수료 = (결제 - 환불) × 수수료율, 정산가 = 결제 - 환불 - 수수료, 원가 = 발급 배치가 넣은 TB_ORDER.total_origin_amount -->
+    <select id="adminSelectOrders" resultType="map">
+        SELECT so.order_no AS orderNo, so.regist_dt AS registDt, so.paid_dt AS paidDt, so.product_code AS productCode, so.product_name AS productName,
+               so.email, so.tel, so.total_krw AS totalKrw, so.ship_krw AS shipKrw, so.point_used AS pointUsed, so.pay_krw AS payKrw,
+               so.payment_status AS paymentStatus, so.issue_status AS issueStatus, so.issue_error AS issueError,
+               so.refund_status AS refundStatus, so.refund_reason AS refundReason, so.refund_request_dt AS refundRequestDt,
+               so.refund_krw AS refundKrw, so.refund_point AS refundPoint, so.refund_memo AS refundMemo,
+               o.esim_corp AS esimCorp, o.esim_iccid AS esimIccid, o.send_status AS sendStatus,
+               so.product_type AS productType, so.unit_count AS unitCount, so.earn_point AS earnPoint,
+               so.ship_name AS shipName, so.ship_tel AS shipTel, so.ship_zip AS shipZip, so.ship_addr1 AS shipAddr1,
+               so.ship_addr2 AS shipAddr2, so.ship_memo AS shipMemo, so.ship_status AS shipStatus,
+               so.courier, so.tracking_no AS trackingNo, so.shipped_dt AS shippedDt,
+               CASE WHEN so.product_type = 'DEVICE' THEN cp.unit_cost * so.unit_count
+                    ELSE CAST(NULLIF(o.total_origin_amount, '') AS DECIMAL(14,0)) END AS costKrw,
+               so.cost_refund_krw AS costRefundKrw,
+               ROUND((so.pay_krw - so.refund_krw) * #{feeRate}) AS feeKrw
+        FROM TB_SHOP_ORDER so
+        LEFT JOIN TB_ORDER o ON o.id = so.order_id
+        LEFT JOIN TB_CATALOG_PRODUCT cp ON cp.code = so.product_code
+        WHERE so.payment_status NOT IN ('PAY_READY', 'PAY_FAILED')
+        <if test="productType != null and productType != ''">AND so.product_type = #{productType}</if>
+        <if test="shipReadyOnly">AND so.ship_status = 'READY' AND so.payment_status IN ('PAID', 'POINT_ONLY', 'PARTIAL_REFUNDED')</if>
+        <if test="startDate != null and startDate != ''">AND so.regist_dt &gt;= #{startDate}</if>
+        <if test="endDate != null and endDate != ''">AND so.regist_dt &lt; DATE_ADD(#{endDate}, INTERVAL 1 DAY)</if>
+        <if test="refundOnly">AND so.refund_status = 'REQUESTED'</if>
+        <if test="q != null and q != ''">
+            AND (so.order_no LIKE CONCAT('%', #{q}, '%') OR so.tel LIKE CONCAT('%', #{q}, '%') OR so.email LIKE CONCAT('%', #{q}, '%')
+                 OR so.product_name LIKE CONCAT('%', #{q}, '%') OR o.esim_iccid LIKE CONCAT('%', #{q}, '%'))
+        </if>
+        ORDER BY so.id DESC
+        LIMIT 1000
+    </select>
+
+    <!-- ===== 장비 (product_type = DEVICE). 가격은 고정 가격만 (원가 자동 계산 없음) ===== -->
+    <sql id="deviceFrom">
+        FROM TB_CHANNEL_LISTING l
+        JOIN TB_CHANNEL ch ON ch.id = l.channel_id AND ch.code = 'SHOP'
+        JOIN TB_CATALOG_PRODUCT cp ON cp.id = l.product_id AND cp.product_type = 'DEVICE'
+    </sql>
+    <select id="selectDevices" resultType="map">
+        SELECT cp.code, l.name, l.image_url AS imageUrl, l.summary, cp.stock, cp.ship_krw AS shippingFee,
+               (SELECT ROUND(AVG(rv.rating), 1) FROM TB_SHOP_REVIEW rv WHERE rv.product_code = cp.code AND rv.visible_yn = 'Y') AS ratingAvg,
+               (SELECT COUNT(*) FROM TB_SHOP_REVIEW rv WHERE rv.product_code = cp.code AND rv.visible_yn = 'Y') AS reviewCount,
+               MIN(ls.price) AS minPrice, MIN(ls.price / IFNULL(sk.unit_count, 1)) AS minUnitPrice
+        <include refid="deviceFrom"/>
+        JOIN TB_CHANNEL_LISTING_SKU ls ON ls.listing_id = l.id AND ls.usable = 1 AND ls.price IS NOT NULL
+        JOIN TB_CATALOG_SKU sk ON sk.id = ls.sku_id AND sk.use_yn = 'Y'
+        WHERE cp.use_yn = 'Y' AND <include refid="listingVisible"/>
+        GROUP BY cp.id, cp.code, l.name, l.image_url, l.summary, cp.stock, cp.ship_krw
+        ORDER BY cp.code
+    </select>
+    <select id="selectDevice" resultType="map">
+        SELECT cp.code, l.name, l.image_url AS imageUrl, l.summary, l.detail_images AS detailImages, cp.stock, cp.ship_krw AS shippingFee
+        <include refid="deviceFrom"/>
+        WHERE cp.code = #{code} AND cp.use_yn = 'Y' AND <include refid="listingVisible"/>
+    </select>
+    <select id="selectDeviceSkus" resultType="map">
+        SELECT sk.id AS skuId, ls.id AS listingSkuId, sk.option_name1 AS optionName1, IFNULL(sk.unit_count, 1) AS unitCount,
+               IFNULL(sk.earn_point, 0) AS earnPoint, ls.price, ls.list_price AS listPrice
+        <include refid="deviceFrom"/>
+        JOIN TB_CHANNEL_LISTING_SKU ls ON ls.listing_id = l.id AND ls.usable = 1 AND ls.price IS NOT NULL
+        JOIN TB_CATALOG_SKU sk ON sk.id = ls.sku_id AND sk.use_yn = 'Y'
+        WHERE cp.code = #{code}
+        ORDER BY IFNULL(sk.unit_count, 1), ls.price
+    </select>
+    <!-- 결제 완료 때 재고 차감 (모자라면 0행 → 환불). 재고 관리 안 하는 상품(NULL)은 그대로 -->
+    <update id="takeStock">
+        UPDATE TB_CATALOG_PRODUCT SET stock = stock - #{n}
+        WHERE code = #{code} AND product_type = 'DEVICE' AND (stock IS NULL OR stock &gt;= #{n})
+    </update>
+    <update id="returnStock">
+        UPDATE TB_CATALOG_PRODUCT SET stock = stock + #{n} WHERE code = #{code} AND stock IS NOT NULL
+    </update>
+    <!-- 공급사에서 돌려받은 eSIM 원가 (환불한 주문만). 순익 = 정산가 - (원가 - 돌려받은 원가) -->
+    <update id="setCostRefund">
+        UPDATE TB_SHOP_ORDER SET cost_refund_krw = #{krw}
+        WHERE order_no = #{orderNo} AND payment_status IN ('REFUNDED', 'PARTIAL_REFUNDED')
+    </update>
+    <update id="setShipStatus">
+        UPDATE TB_SHOP_ORDER SET ship_status = #{to} WHERE id = #{id} AND ship_status = #{from}
+    </update>
+    <!-- 발송 (송장 고치기도 됨) -->
+    <update id="shipOrder">
+        UPDATE TB_SHOP_ORDER SET ship_status = 'SHIPPED', courier = #{courier}, tracking_no = #{trackingNo}, shipped_dt = IFNULL(shipped_dt, NOW())
+        WHERE order_no = #{orderNo} AND product_type = 'DEVICE' AND ship_status IN ('READY', 'SHIPPED')
+          AND payment_status IN ('PAID', 'POINT_ONLY', 'PARTIAL_REFUNDED')
+    </update>
+
+    <!-- 관리자: 장비 상품 -->
+    <select id="adminSelectDevices" resultType="map">
+        SELECT l.id AS listingId, cp.code, l.name, l.image_url AS imageUrl, l.summary, l.detail_images AS detailImages,
+               cp.stock, cp.unit_cost AS unitCost, cp.ship_krw AS shipKrw, l.visible_yn AS visibleYn, l.status_type AS statusType,
+               cp.review_text_rate AS reviewTextRate, cp.review_photo_rate AS reviewPhotoRate,
+               cp.review_min_point AS reviewMinPoint, cp.review_max_point AS reviewMaxPoint
+        <include refid="deviceFrom"/>
+        ORDER BY l.visible_yn DESC, cp.code
+    </select>
+    <select id="adminSelectDeviceSkus" resultType="map">
+        SELECT ls.id AS listingSkuId, sk.option_name1 AS optionName1, sk.unit_count AS unitCount, sk.earn_point AS earnPoint,
+               ls.price, ls.list_price AS listPrice, ls.usable
+        FROM TB_CHANNEL_LISTING_SKU ls JOIN TB_CATALOG_SKU sk ON sk.id = ls.sku_id
+        WHERE ls.listing_id = #{listingId}
+        ORDER BY IFNULL(sk.unit_count, 1), ls.id
+    </select>
+    <update id="adminUpdateDevice">
+        UPDATE TB_CHANNEL_LISTING l
+        JOIN TB_CHANNEL ch ON ch.id = l.channel_id AND ch.code = 'SHOP'
+        JOIN TB_CATALOG_PRODUCT cp ON cp.id = l.product_id AND cp.product_type = 'DEVICE'
+        SET l.name = #{name}, l.image_url = #{imageUrl}, l.summary = #{summary}, l.detail_images = #{detailImages},
+            cp.stock = #{stock}, cp.unit_cost = #{unitCost}, cp.ship_krw = #{shipKrw}
+        WHERE l.id = #{listingId}
+    </update>
+    <insert id="adminInsertDeviceSku">
+        INSERT INTO TB_CATALOG_SKU (product_id, option_key, option_name1, unit_count, earn_point)
+        SELECT l.product_id, #{optionName1}, #{optionName1}, #{unitCount}, #{earnPoint}
+        FROM TB_CHANNEL_LISTING l JOIN TB_CHANNEL ch ON ch.id = l.channel_id AND ch.code = 'SHOP'
+        WHERE l.id = #{listingId}
+    </insert>
+    <insert id="adminInsertDeviceListingSku">
+        INSERT INTO TB_CHANNEL_LISTING_SKU (listing_id, sku_id, external_option_id, price, list_price, usable)
+        SELECT l.id, sk.id, NULL, #{price}, #{listPrice}, 1
+        FROM TB_CHANNEL_LISTING l JOIN TB_CATALOG_SKU sk ON sk.product_id = l.product_id AND sk.option_key = #{optionName1}
+        WHERE l.id = #{listingId}
+    </insert>
+    <update id="adminUpdateDeviceSku">
+        UPDATE TB_CHANNEL_LISTING_SKU ls
+        JOIN TB_CHANNEL_LISTING l ON l.id = ls.listing_id
+        JOIN TB_CHANNEL ch ON ch.id = l.channel_id AND ch.code = 'SHOP'
+        JOIN TB_CATALOG_SKU sk ON sk.id = ls.sku_id
+        SET sk.option_name1 = #{optionName1}, sk.option_key = #{optionName1}, sk.unit_count = #{unitCount}, sk.earn_point = #{earnPoint},
+            ls.price = #{price}, ls.list_price = #{listPrice}, ls.usable = #{usable}
+        WHERE ls.id = #{listingSkuId}
+    </update>
+
+    <!-- ===== 리뷰 ===== -->
+    <select id="selectReviewSummary" resultType="map">
+        SELECT ROUND(AVG(rating), 1) AS avg, COUNT(*) AS count, SUM(images IS NOT NULL) AS photoCount
+        FROM TB_SHOP_REVIEW WHERE product_code = #{code} AND visible_yn = 'Y'
+    </select>
+    <select id="selectReviews" resultType="map">
+        SELECT rv.id, rv.rating, rv.content, rv.images, rv.reply, rv.reply_dt AS replyDt, rv.regist_dt AS registDt,
+               so.product_name AS productName, m.tel
+        FROM TB_SHOP_REVIEW rv
+        JOIN TB_SHOP_ORDER so ON so.id = rv.shop_order_id
+        LEFT JOIN TB_WIFI_MEMBER m ON m.id = rv.member_id
+        WHERE rv.product_code = #{code} AND rv.visible_yn = 'Y'
+        ORDER BY rv.id DESC
+        LIMIT #{limit}
+    </select>
+    <select id="findReviewByOrderId" resultType="map">
+        SELECT id, rating, content, images, point, visible_yn AS visibleYn, reply, reply_dt AS replyDt, regist_dt AS registDt
+        FROM TB_SHOP_REVIEW WHERE shop_order_id = #{shopOrderId}
+    </select>
+    <select id="findReviewById" resultType="map">
+        SELECT rv.id, rv.member_id AS memberId, rv.point, so.order_no AS orderNo
+        FROM TB_SHOP_REVIEW rv JOIN TB_SHOP_ORDER so ON so.id = rv.shop_order_id WHERE rv.id = #{id}
+    </select>
+    <insert id="insertReview" parameterType="map" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO TB_SHOP_REVIEW (shop_order_id, member_id, product_code, rating, content, images, point)
+        VALUES (#{shopOrderId}, #{memberId}, #{productCode}, #{rating}, #{content}, #{images}, #{point})
+    </insert>
+    <update id="updateReview" parameterType="map">
+        UPDATE TB_SHOP_REVIEW SET rating = #{rating}, content = #{content}, images = #{images} WHERE id = #{id}
+    </update>
+    <update id="setReviewPoint">
+        UPDATE TB_SHOP_REVIEW SET point = #{point} WHERE id = #{id}
+    </update>
+    <delete id="deleteReview">
+        DELETE FROM TB_SHOP_REVIEW WHERE id = #{id}
+    </delete>
+    <update id="setReviewVisible">
+        UPDATE TB_SHOP_REVIEW SET visible_yn = #{yn}, hidden_memo = #{memo} WHERE id = #{id}
+    </update>
+    <update id="setReviewReply">
+        UPDATE TB_SHOP_REVIEW SET reply = #{reply}, reply_dt = CASE WHEN #{reply} IS NULL THEN NULL ELSE NOW() END WHERE id = #{id}
+    </update>
+    <select id="adminSelectReviews" resultType="map">
+        SELECT rv.id, rv.product_code AS productCode, rv.rating, rv.content, rv.images, rv.point, rv.visible_yn AS visibleYn,
+               rv.hidden_memo AS hiddenMemo, rv.reply, rv.reply_dt AS replyDt, rv.regist_dt AS registDt,
+               so.order_no AS orderNo, so.product_name AS productName, so.pay_krw AS payKrw, so.payment_status AS paymentStatus, m.tel
+        FROM TB_SHOP_REVIEW rv
+        JOIN TB_SHOP_ORDER so ON so.id = rv.shop_order_id
+        LEFT JOIN TB_WIFI_MEMBER m ON m.id = rv.member_id
+        <where>
+            <if test="visible != null and visible != ''">rv.visible_yn = #{visible}</if>
+            <if test="noReply">AND rv.reply IS NULL</if>
+            <if test="photoOnly">AND rv.images IS NOT NULL</if>
+            <if test="q != null and q != ''">
+                AND (rv.product_code LIKE CONCAT('%', #{q}, '%') OR rv.content LIKE CONCAT('%', #{q}, '%')
+                     OR so.order_no LIKE CONCAT('%', #{q}, '%') OR m.tel LIKE CONCAT('%', #{q}, '%'))
+            </if>
+        </where>
+        ORDER BY rv.id DESC
+        LIMIT 500
+    </select>
+    <select id="selectReviewPolicy" resultType="map">
+        SELECT review_text_rate AS reviewTextRate, review_photo_rate AS reviewPhotoRate,
+               review_min_point AS reviewMinPoint, review_max_point AS reviewMaxPoint
+        FROM TB_CATALOG_PRODUCT WHERE code = #{code}
+    </select>
+    <update id="adminSaveReviewPolicy" parameterType="map">
+        UPDATE TB_CATALOG_PRODUCT SET review_text_rate = #{textRate}, review_photo_rate = #{photoRate},
+            review_min_point = #{minPoint}, review_max_point = #{maxPoint}
+        WHERE code = #{code}
+    </update>
+    <select id="selectShopCodes" resultType="map">
+        SELECT code_cd AS codeCd, code_value AS codeValue FROM TB_CODE WHERE code_group = 'SHOP' AND code_cd != '00'
+    </select>
+    <update id="saveShopCode">
+        UPDATE TB_CODE SET code_value = #{value}, modify_dt = NOW() WHERE code_group = 'SHOP' AND code_cd = #{cd}
+    </update>
+
+    <select id="selectBanners" resultType="map">
+        SELECT id, title, image_url AS imageUrl, mobile_image_url AS mobileImageUrl, url, use_yn AS useYn, sort_order AS sortOrder,
+               DATE_FORMAT(start_dt, '%Y-%m-%d %H:%i') AS startDt, DATE_FORMAT(end_dt, '%Y-%m-%d %H:%i') AS endDt
+        FROM TB_SHOP_BANNER
+        <if test="activeOnly">
+        WHERE use_yn = 'Y' AND (start_dt IS NULL OR start_dt &lt;= NOW()) AND (end_dt IS NULL OR end_dt &gt; NOW())
+        </if>
+        ORDER BY sort_order, id
+    </select>
+    <insert id="insertBanner">
+        INSERT INTO TB_SHOP_BANNER (title, image_url, mobile_image_url, url, use_yn, sort_order, start_dt, end_dt, regist_dt, modify_dt)
+        VALUES (#{title}, #{imageUrl}, #{mobileImageUrl}, #{url}, #{useYn}, #{sortOrder}, #{startDt}, #{endDt}, NOW(), NOW())
+    </insert>
+    <update id="updateBanner">
+        UPDATE TB_SHOP_BANNER SET title = #{title}, image_url = #{imageUrl}, mobile_image_url = #{mobileImageUrl}, url = #{url}, use_yn = #{useYn}, sort_order = #{sortOrder},
+               start_dt = #{startDt}, end_dt = #{endDt}, modify_dt = NOW()
+        WHERE id = #{id}
+    </update>
+    <delete id="deleteBanner">
+        DELETE FROM TB_SHOP_BANNER WHERE id = #{id}
+    </delete>
+</mapper>

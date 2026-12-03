@@ -152,8 +152,6 @@ portOne:
 payApp:
   userId: esimcity
   shopname: 이심시티
-  #redirectUrl: http://192.168.219.102:8080/external/payapp/completePage
-  #feedbackurl: http://192.168.219.102:8080/external/payapp/complete
   redirectUrl: https://www.esimcity.co.kr/api/external/payapp/completePage
   feedbackurl: https://www.esimcity.co.kr/api/external/payapp/complete
   cancelUrl: https://api.payapp.kr/oapi/apiLoad.html
@@ -165,8 +163,6 @@ payApp:
 
 payup:
   merchantId: esimcity
-  #redirectUrl: http://192.168.219.102:8080/external/payup/success #testURL
-  #baseUrl: https://standard.testpayup.co.kr #testURL
   redirectUrl: https://www.esimcity.co.kr/api/external/payup/success #운영URL
   baseUrl: https://standard.payup.co.kr #운영URL
   authTokenURI: /auth/v1/accessToken
@@ -191,3 +187,24 @@ naver-search-ad:
   bid-step: 50
   min-delta-imp: 20
 
+
+# 자사몰 eSIM (/shop)
+shop:
+  orderEnabled: true       # true = 실제 결제 받음. 자사몰 스토어(TB_STORE platform=shop) 넣고 소액 테스트할 때 켜기
+  appUrl: https://www.esimcity.co.kr/shop   # 결제 후 주문 확인 화면으로 돌아갈 주소. 개발: http://localhost:3001/shop
+
+# 글로벌 포켓 WiFi (TUGE T8) 충전 - 비밀값(jwtKey, api.tugeDevice.*)은 프로필별 yml 에 넣을 것
+wifi:
+  smsStoreId: 9999           # OTP/알림 SMS 발신에 쓸 STORE id (TB_STORE)
+  smsEnabled: true           # 알림톡(실패 시 SMS): 충전 완료·실패·환불·만료 예정·관리자 알림. 오픈 전 true 로
+  deviceNames:               # 알림톡 장비 이름 예외만 (예: T9=CityFi T9 Pro). 비우면 "CityFi + TUGE 모델명" 자동
+  otpSmsEnabled: true        # 로그인 인증번호 문자. false 면 문자 대신 서버 로그에 번호를 남김(테스트용). 오픈 전 반드시 true
+  adminTel: 01097716110      # 관리자 알림 번호 (쉼표 구분)
+  jwtKey: e903b7f65661ea6f7b8ea51f20b3e595cf9a7e9a78a983cda5078bf2530a741a  # 회원 로그인 서명키. 바꾸면 전원 로그아웃
+  cookieSecure: true     # 로컬 http 개발 시 false
+  publicUrl: https://www.esimcity.co.kr/api   # 브라우저 기준 백엔드 주소 (결제 페이지). 개발: http://내PC_IP:5173/api
+  appUrl: https://www.esimcity.co.kr/wifi     # React 앱 주소 (pm2). 결제 후 결과화면·QR 에 사용. 개발: http://내PC_IP:5173/wifi
+  pointValidDays: 365
+  balanceAlertUsd: 0     # 채널(BASIC) 잔액이 이 USD 미만이면 관리자 문자(6시간에 1번). 0 = 알림 끔. 잔액 충전 후 100 으로 되돌리기
+  balanceAccountType: BASIC
+  payupSdkUrl: https://standard.payup.co.kr/assets/js/payup_standard-1.0.js

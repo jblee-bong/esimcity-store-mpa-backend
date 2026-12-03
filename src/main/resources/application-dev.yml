@@ -1,17 +1,16 @@
 spring:
   datasource:
-    url: jdbc:mariadb://114.207.112.85:3306/test?useUnicode=true&charaterEncoding=utf-8
-    username: simvillage
-    password: simvillage2024!@
+    url: jdbc:mariadb://211.233.204.211:3306/naver2?useUnicode=true&charaterEncoding=utf-8
+    username: esimcity
+    password: esimcity2026@!
     driver-class-name: org.mariadb.jdbc.Driver
   redis:
-    host: 114.207.112.85
+    host: 127.0.0.1
     port: 6379
-    password: esimvil2025!
-testMode: false
+testMode: true
 
 logging:
-  config: classpath:logback-dev.xml
+  config: classpath:logback-prod.xml
 
 server-origin: https://www.esimcity.co.kr
 usage-uri: /external/esimdata
@@ -20,33 +19,39 @@ usage2-uri: /api/ex/data
 testEmail: jblee6110@gmail.com
 testTel: 01097716110
 
-fileSavePath: /opt/file/
+fileSavePath: C:\geneuin\developer\esimcity\file\
 
 api:
   tsim:
-    account: 81e5be297e2241f58a813547c8275126test
-    tsimSecret:  8082f4f0d3ec207fc5e670d995b33b25test
-    baseUrl: https://api.tsimtech.comtest
+    account: 81e5be297e2241f58a813547c8275126
+    tsimSecret:  8082f4f0d3ec207fc5e670d995b33b25
+    baseUrl: https://api.tsimtech.com
   tuge:
-    accountId: ECKR-TEST
-    secretkey: eEJXmX1HA46MXbMu
+    accountId: ECKR
+    secretkey: 386R3TGIZFGTKJLL
     signKey: 29J1O8FHFWBHVWVXWJPIAJ4G08LKX6HD
     vector: C3YY39Z7HA1T89L4
     baseUrl: https://enterpriseapi.tugegroup.com:8070/api-publicappmodule/
-    base2Url: https://enterpriseapisandbox.tugegroup.com:8070/openapi/
+    base2Url: https://enterpriseapi.tugegroup.com:8070/openapi/
     version: 1.0
-  tugeDevice: # 포켓와이파이(디바이스) 샌드박스 키 - eSIM 용 api.tuge 와 별개
-    accountId: GNUI-test
-    secretKey: KkXaZi8IAKupxJPm
-    signKey: SQXWjLPYiywI7g2AX7vR4Jxvh7XFZK6k
-    vector: DLCEOOOT6G8apGYs
+  tugeDevice: # 포켓와이파이(디바이스) 운영 키 (2026-11-24 수령)
+    accountId: GNUI
+    secretKey: 2A46FD27C3C499A3
+    signKey: 6E66112CC56891AA354134EB3EE68DE1
+    vector: 579E18165E12DF9B
     version: 1.0
-    baseUrl: https://enterpriseapisandbox.tugegroup.com:8070/
-  worldmove: #월드무브 테스트
-    baseUrl: https://tfmshippingsys.fastmove.com.twtest
-    merchantId: b0000b5test
-    deptId: '0000d2'
-    token: 1f3749ae75154a54f7097cc6b4841473test
+    baseUrl: https://enterpriseapi.tugegroup.com:8070/
+  worldmove: #월드무브 완료
+    baseUrl: https://fmshippingsys.fastmove.com.tw
+    merchantId: b0001f5
+    deptId: '0002d1'
+    token: cad4e5015673b45e387fb71ccb7db08d
+  esimaccess:
+    clientId: a111c008c987408c919ffb791108228a
+    clientSecret: 7d270b27ace046d5847517576494103d
+    baseUrl: https://api.esimaccess.com/api
+
+
 
 
 # 인증 토큰 발급 요청
@@ -143,12 +148,39 @@ portOne:
   redirectUrl: http://192.168.219.102:8080/external/portone/complete
   cancelUrl: https://api.portone.io//payments/{token}/cancel
 
+
+payApp:
+  userId: esimcity
+  shopname: 이심시티
+  #redirectUrl: http://192.168.219.102:8080/external/payapp/completePage
+  #feedbackurl: http://192.168.219.102:8080/external/payapp/complete
+  redirectUrl: https://www.esimcity.co.kr/api/external/payapp/completePage
+  feedbackurl: https://www.esimcity.co.kr/api/external/payapp/complete
+  cancelUrl: https://api.payapp.kr/oapi/apiLoad.html
+  linkkey: A2Q8eZWtgPoxCAxxNCRncO1DPJnCCRVaOgT+oqg6zaM=
+  linkval: A2Q8eZWtgPoxCAxxNCRncES8gSO9C8T0ITT3JEGhYvY=
+  kakaoSuccessKey: ESIM_CHARGE_SUCCESS
+  kakaoFailKey: ESIM_CHARGE_FAIL
+  kakaoFail2Key: ESIM_CHARGE_FAIL2
+
+payup:
+  merchantId: esimcity
+  redirectUrl: http://localhost:8080/external/payup/success #testURL
+  #baseUrl: https://standard.testpayup.co.kr #testURL
+  baseUrl: https://standard.payup.co.kr #운영URL
+  authTokenURI: /auth/v1/accessToken
+  comfirmURI: /api/v1/payment
+  cancelURI: /api/v1/cancel
+  apiKey: 47d91df9012f4213b7d8acfb85e8e70a
+
+# 검색광고 자동입찰
+# 파워링크/쇼핑 모두 추정입찰(average-position-bid) ±bidStep
 naver-search-ad:
   enabled: false
   base-url: https://api.searchad.naver.com
   access-license: "01000000002f4d75b50d59f321600a4ca75f4bffffaf74367877d675e5697488ce34446534"
   secret-key: "AQAAAAAvTXW1DVnzIWAKTKdfS///DtV2LFTR7LWcXuKytroXYA=="
-  customer-id: ""
+  customer-id: "4232033"
   target-position: 3
   device: MOBILE
   min-bid: 70
@@ -157,3 +189,24 @@ naver-search-ad:
   rank-tolerance: 0.3
   bid-step: 50
   min-delta-imp: 20
+
+
+# 자사몰 eSIM (/shop)
+shop:
+  orderEnabled: true       # true = 실제 결제 받음. 자사몰 스토어(TB_STORE platform=shop) 넣고 소액 테스트할 때 켜기
+  appUrl: http://localhost:3001/shop   # 결제 후 주문 확인 화면으로 돌아갈 주소. 개발: http://localhost:3001/shop
+# 글로벌 포켓 WiFi (TUGE T8) 충전 - 비밀값(jwtKey, api.tugeDevice.*)은 프로필별 yml 에 넣을 것
+wifi:
+  smsStoreId: 9999           # OTP/알림 SMS 발신에 쓸 STORE id (TB_STORE)
+  smsEnabled: true           # 알림톡(실패 시 SMS): 충전 완료·실패·환불·만료 예정·관리자 알림. 오픈 전 true 로
+  deviceNames:               # 알림톡 장비 이름 예외만 (예: T9=CityFi T9 Pro). 비우면 "CityFi + TUGE 모델명" 자동
+  otpSmsEnabled: true        # 로그인 인증번호 문자. false 면 문자 대신 서버 로그에 번호를 남김(테스트용). 오픈 전 반드시 true
+  adminTel: 01097716110      # 관리자 알림 번호 (쉼표 구분)
+  jwtKey: e903b7f65661ea6f7b8ea51f20b3e595cf9a7e9a78a983cda5078bf2530a741a  # 회원 로그인 서명키. 바꾸면 전원 로그아웃
+  cookieSecure: true     # 로컬 http 개발 시 false
+  publicUrl: https://www.esimcity.co.kr/api   # 브라우저 기준 백엔드 주소 (결제 페이지). 개발: http://내PC_IP:5173/api
+  appUrl: https://www.esimcity.co.kr/wifi     # React 앱 주소 (pm2). 결제 후 결과화면·QR 에 사용. 개발: http://내PC_IP:5173/wifi
+  pointValidDays: 365
+  balanceAlertUsd: 0     # 채널(BASIC) 잔액이 이 USD 미만이면 관리자 문자(6시간에 1번). 0 = 알림 끔. 잔액 충전 후 100 으로 되돌리기
+  balanceAccountType: BASIC
+  payupSdkUrl: https://standard.payup.co.kr/assets/js/payup_standard-1.0.js

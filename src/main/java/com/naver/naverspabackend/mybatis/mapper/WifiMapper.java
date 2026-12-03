@@ -101,4 +101,5 @@ public interface WifiMapper {
     int rejectRefund(@Param("id") Long id, @Param("memo") String memo);
     List<WifiOrderDto> adminOrderList(Map<String, Object> param);
     int adminOrderCount(Map<String, Object> param);
+    Map<String, Object> adminOrderSum(Map<String, Object> param);
 }

@@ -159,6 +159,11 @@ public class WifiPricing {
         return v;
     }
 
+    /** 환율 (코드관리 WIFI RATE): 주문 원가(원) 계산용 */
+    public double usdRate() {
+        return code("RATE", DEFAULT_RATE);
+    }
+
     private double fetchCode(String cd, double def) {
         Map<String, Object> q = new HashMap<>();
         q.put("codeGroup", "WIFI");

@@ -378,9 +378,9 @@
 
     <insert id="insertOrder" parameterType="com.naver.naverspabackend.dto.WifiOrderDto" useGeneratedKeys="true" keyProperty="id">
         insert into TB_WIFI_ORDER (order_no, member_id, device_sn, product_code, option_id, product_name, order_period, start_date,
-                                   total_krw, point_used, pay_krw, settlement_usd, payment_status, topup_status, regist_dt, modify_dt)
+                                   total_krw, point_used, pay_krw, settlement_usd, usd_rate, cost_krw, payment_status, topup_status, regist_dt, modify_dt)
         values (#{orderNo}, #{memberId}, #{deviceSn}, #{productCode}, #{optionId}, #{productName}, #{orderPeriod}, #{startDate},
-                #{totalKrw}, #{pointUsed}, #{payKrw}, #{settlementUsd}, #{paymentStatus}, 'READY', now(), now())
+                #{totalKrw}, #{pointUsed}, #{payKrw}, #{settlementUsd}, #{usdRate}, #{costKrw}, #{paymentStatus}, 'READY', now(), now())
     </insert>
 
     <!-- 요금제 확인 대상: 충전 완료, 결제 유지, TUGE 취소 안 함, 최근 120일, 이미 끝난 것 제외 -->
@@ -493,6 +493,17 @@
         <include refid="orderWhere"/>
          order by o.id desc
          limit #{offset}, #{size}
+    </select>
+
+    <!-- 관리자 주문 합계: 원가는 충전 완료 + 전액 환불·TUGE 취소 아닌 주문만 (WifiAdminServiceImpl.costKrw 와 같은 규칙) -->
+    <select id="adminOrderSum" parameterType="map" resultType="map">
+        select count(*) as cnt, coalesce(sum(o.pay_krw - o.refund_krw), 0) as netKrw,
+               coalesce(sum(o.point_used - o.refund_point), 0) as pointKrw,
+               coalesce(sum(case when o.topup_status = 'DONE' and o.tuge_cancel_dt is null and o.payment_status != 'REFUNDED'
+                                 then coalesce(o.cost_krw, round(o.settlement_usd * #{rate})) else 0 end), 0) as costKrw
+          from (select o.* from TB_WIFI_ORDER o left join TB_WIFI_MEMBER m on m.id = o.member_id
+                <include refid="orderWhere"/>) o
+         where o.payment_status not in ('PAY_READY', 'PAY_FAILED')
     </select>
 
     <select id="adminOrderCount" parameterType="map" resultType="int">
