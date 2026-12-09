@@ -60,6 +60,7 @@ public class SecurityConfig extends WebSecurityConfigurerAdapter {
             .antMatchers("/auth/admin/login").permitAll()
             .antMatchers("/auth/signup").permitAll()
             .antMatchers("/auth/reissue").permitAll()
+            .antMatchers("/auth/logout").permitAll()
             .antMatchers("/external/**").permitAll()
             .antMatchers("/ex/**").permitAll()
             .antMatchers("/assets/**").permitAll()
@@ -69,6 +70,9 @@ public class SecurityConfig extends WebSecurityConfigurerAdapter {
             .antMatchers("/code/**").authenticated()
             .antMatchers("/wifi-admin/**").hasAuthority("ROLE_ADMIN")
             .antMatchers("/shop-admin/**").hasAuthority("ROLE_ADMIN")
+            // 관리자 화면 API: 로그인 필요 (전에는 anyRequest().permitAll 에 걸려 로그인 없이도 호출됐음)
+            .antMatchers("/order/**", "/product/**", "/sms/**", "/store/**", "/bulk/**", "/dashboard/**", "/userManage/**",
+                "/search-ad-keyword/**", "/search-ad-shopping/**").authenticated()
             .anyRequest().permitAll()
             // JwtFilter 를 addFilterBefore 로 등록했던 JwtSecurityConfig 클래스를 적용
             .and()

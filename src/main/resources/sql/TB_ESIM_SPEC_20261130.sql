@@ -2,7 +2,7 @@
 -- 데이터: TB_ESIM_SPEC_DATA_20261130.sql (scripts/spec_import.py 로 국가별로고정리 HTML 에서 생성)
 CREATE TABLE IF NOT EXISTS TB_ESIM_SPEC (
     seller_code   VARCHAR(100) NOT NULL COMMENT '판매자상품코드',
-    plan_type     VARCHAR(10)  NOT NULL COMMENT 'DAILY / TOTAL',
+    plan_type     VARCHAR(10)  NOT NULL COMMENT 'DAILY / UNLIMITED / TOTAL',
     title         VARCHAR(1000) NULL COMMENT '표시 이름 (다국가는 나라 목록)',
     carrier       TEXT         NULL COMMENT '통신사 (다국가는 나라별 통신사 목록)',
     network       VARCHAR(50)  NULL COMMENT '네트워크',

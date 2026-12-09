@@ -405,7 +405,7 @@ public class WifiAdminServiceImpl implements WifiAdminService {
 
     @Override
     @Transactional
-    public void adjustPoint(Long memberId, int amount, String memo, String adminId) {
+    public void adjustPoint(Long memberId, int amount, String memo, String adminId, boolean notify) {
         WifiMemberDto m = wifiMapper.findMemberById(memberId);
         if (m == null || "DELETED".equals(m.getStatus())) throw new WifiException("회원이 없습니다.");
         if (amount == 0) throw new WifiException("금액을 입력해주세요.");
@@ -416,11 +416,23 @@ public class WifiAdminServiceImpl implements WifiAdminService {
             wifiMapper.extendPointExpire(memberId, expireDate());
         }
         log(memberId, amount, "ADMIN", adminId, memo);
+        if (notify) notifyPoint(m.getTel(), memberId, amount, memo);
+    }
+
+    /** 관리자 지급·차감 알림톡 (사유 = 관리자가 쓴 메모가 그대로 나감) */
+    private void notifyPoint(String tel, Long memberId, int amount, String memo) {
+        if (StringUtils.isBlank(tel)) return;
+        WifiMemberDto now = wifiMapper.findMemberById(memberId);
+        String amt = (amount > 0 ? "+" : "-") + WifiSmsSender.won(Math.abs(amount));
+        String why = StringUtils.defaultIfBlank(memo, amount > 0 ? "포인트 지급" : "포인트 차감");
+        String bal = WifiSmsSender.won(now == null ? 0 : now.getPointBalance());
+        smsSender.talk(tel, WifiSmsSender.WF_POINT_ADJUST, WifiSmsSender.params("amount", amt, "memo", why, "balance", bal),
+            "[이심시티] 포인트 " + amt + "P (" + why + "). 보유 " + bal + "P");
     }
 
     @Override
     @Transactional
-    public Map<String, Object> grantPoints(List<Map<String, Object>> rows, String memo, String adminId) {
+    public Map<String, Object> grantPoints(List<Map<String, Object>> rows, String memo, String adminId, boolean notify) {
         int granted = 0;
         int created = 0;
         List<String> skipped = new ArrayList<>();
@@ -442,6 +454,7 @@ public class WifiAdminServiceImpl implements WifiAdminService {
             wifiMapper.addPoint(m.getId(), point);
             wifiMapper.extendPointExpire(m.getId(), expireDate());
             log(m.getId(), point, "GRANT", adminId, memo);
+            if (notify) notifyPoint(tel, m.getId(), point, memo);
             granted++;
         }
         Map<String, Object> r = new HashMap<>();

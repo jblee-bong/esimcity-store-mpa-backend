@@ -1,5 +1,7 @@
 package com.naver.naverspabackend.controller;
 
+import javax.servlet.http.HttpServletRequest;
+import com.naver.naverspabackend.service.auth.AdminTokenService;
 import com.naver.naverspabackend.annotation.TokenUser;
 import com.naver.naverspabackend.dto.TokenDto;
 import com.naver.naverspabackend.dto.UserDto;
@@ -19,15 +21,28 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
 
     private final AuthBusinessLogic authBusinessLogic;
+    private final AdminTokenService adminTokenService;
 
+    /** 로그인: 토큰은 HttpOnly 쿠키로만 줌 (응답 본문에는 사용자 정보만) */
     @PostMapping("/admin/login")
-    public ApiResult<TokenUserWrapper> adminLogin(@RequestBody UserDto userDto , @TokenUser UserDto userDto1, HttpServletResponse response) {
-        return ApiResult.succeed(authBusinessLogic.adminLogin(userDto, response), null);
+    public ApiResult<TokenUserWrapper> adminLogin(@RequestBody UserDto userDto, HttpServletResponse response) {
+        TokenUserWrapper w = authBusinessLogic.adminLogin(userDto, response);
+        adminTokenService.issue(response, w.getTokenDto(), w.getUserDto().getEmail());
+        return ApiResult.succeed(new TokenUserWrapper(null, w.getUserDto()), null);
     }
 
+    /** refresh 쿠키로 새 토큰 쿠키 발급 (옛 refresh 는 폐기) */
     @PostMapping("/reissue")
-    public ApiResult<TokenUserWrapper> reissue(@RequestBody TokenDto tokenRequestDto) {
-        return ApiResult.succeed(authBusinessLogic.reissue(tokenRequestDto), null);
+    public ApiResult<Void> reissue(HttpServletRequest request, HttpServletResponse response) {
+        adminTokenService.rotate(request, response);
+        return ApiResult.succeed(null, null);
+    }
+
+    /** 로그아웃: 이 기기 refresh 폐기 + 쿠키 삭제 */
+    @PostMapping("/logout")
+    public ApiResult<Void> logout(HttpServletRequest request, HttpServletResponse response) {
+        adminTokenService.logout(request, response);
+        return ApiResult.succeed(null, null);
     }
 
     @PostMapping("/signup")

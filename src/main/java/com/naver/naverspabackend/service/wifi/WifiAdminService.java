@@ -33,9 +33,9 @@ public interface WifiAdminService {
     /* 회원/포인트 */
     Map<String, Object> memberList(Map<String, Object> param);
     List<WifiPointLogDto> pointLogs(Long memberId);
-    void adjustPoint(Long memberId, int amount, String memo, String adminId);
+    void adjustPoint(Long memberId, int amount, String memo, String adminId, boolean notify);
     /** rows: [{tel, point}] (와디즈 후원자 엑셀). 미가입 번호는 PRE 회원으로 생성 */
-    Map<String, Object> grantPoints(List<Map<String, Object>> rows, String memo, String adminId);
+    Map<String, Object> grantPoints(List<Map<String, Object>> rows, String memo, String adminId, boolean notify);
     void expirePoints();
 
     /* 주문 */

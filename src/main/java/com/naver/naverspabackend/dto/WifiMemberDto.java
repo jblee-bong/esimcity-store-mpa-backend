@@ -16,6 +16,7 @@ public class WifiMemberDto {
     private int tokenVersion;
     private Date privacyAgreeDt;
     private String marketingAgreeYn;
+    private String joinSource;      // 가입 유입 경로 (SourceUtil)
     private Date registDt;
     private Date lastLoginDt;
     private int deviceCount;        // 목록 조회용

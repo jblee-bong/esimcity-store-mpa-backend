@@ -12,6 +12,8 @@ import org.apache.commons.lang3.StringUtils;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import com.naver.naverspabackend.annotation.TokenUser;
 import com.naver.naverspabackend.dto.UserDto;
@@ -145,6 +147,13 @@ public class ShopAdminController {
         return ApiResult.succeed(null, null);
     }
 
+    /** 장비 반품 입고 (환불한 장비가 돌아옴 → 재고 +, 원가 0) */
+    @PostMapping("/order/restock")
+    public ApiResult<?> orderRestock(@RequestBody Map<String, Object> param) {
+        shopOrderService.restock(str(param.get("orderNo")));
+        return ApiResult.succeed(null, null);
+    }
+
     @PostMapping("/order/deliver")
     public ApiResult<?> orderDeliver(@RequestBody Map<String, Object> param) {
         shopOrderService.deliver(str(param.get("orderNo")));
@@ -244,6 +253,12 @@ public class ShopAdminController {
     public ApiResult<?> reviewReply(@RequestBody Map<String, Object> param) {
         shopReviewService.reply(id(param, "id"), str(param.get("reply")));
         return ApiResult.succeed(null, null);
+    }
+
+    /** 네이버 리뷰 엑셀 올리기 → 자사몰 상품 화면 "네이버 구매 후기" */
+    @PostMapping("/review/naver-upload")
+    public ApiResult<?> reviewNaverUpload(@RequestParam(name = "multipartFile") MultipartFile file) throws Exception {
+        return ApiResult.succeed(shopReviewService.importNaverReviews(file.getInputStream()), null);
     }
 
     /** 리뷰 포인트 기본값 */
@@ -473,6 +488,7 @@ public class ShopAdminController {
         return ApiResult.succeed(shopMapper.adminSearchApiItems(type, StringUtils.trimToNull(str(param.get("q")))), null);
     }
 
+    private static final String[] SPEC_PLANS = {"DAILY", "UNLIMITED", "TOTAL"};
     private static final String[] SPEC_FIELDS = {"title", "carrier", "network", "dayCount", "dataReset", "topup", "afterQuota",
         "installWhere", "validPeriod", "localNumber", "callSms", "hotspot", "usageCheck"};
 
@@ -481,7 +497,7 @@ public class ShopAdminController {
         return ApiResult.succeed(shopMapper.selectSpecs(str(param.get("code"))), null);
     }
 
-    /** 스펙 저장: specs = [{planType: DAILY|TOTAL, title, carrier, …}] (없는 planType 은 삭제) */
+    /** 스펙 저장: specs = [{planType: DAILY|UNLIMITED|TOTAL, title, carrier, …}] (없는 planType 은 삭제) */
     @PostMapping("/spec/save")
     @Transactional
     public ApiResult<?> specSave(@RequestBody Map<String, Object> param) {
@@ -494,7 +510,7 @@ public class ShopAdminController {
             @SuppressWarnings("unchecked")
             Map<String, Object> in = (Map<String, Object>) o;
             String planType = str(in.get("planType"));
-            if (!"DAILY".equals(planType) && !"TOTAL".equals(planType)) throw new IllegalArgumentException("planType 은 DAILY / TOTAL");
+            if (!Arrays.asList(SPEC_PLANS).contains(planType)) throw new IllegalArgumentException("planType 은 DAILY / UNLIMITED / TOTAL");
             Map<String, Object> p = new HashMap<>();
             p.put("code", code);
             p.put("planType", planType);
@@ -506,7 +522,7 @@ public class ShopAdminController {
             shopMapper.adminSaveSpec(p);
             kept.add(planType);
         }
-        for (String t : new String[] {"DAILY", "TOTAL"}) if (!kept.contains(t)) shopMapper.adminDeleteSpec(code, t);
+        for (String t : SPEC_PLANS) if (!kept.contains(t)) shopMapper.adminDeleteSpec(code, t);
         return ApiResult.succeed(null, null);
     }
 

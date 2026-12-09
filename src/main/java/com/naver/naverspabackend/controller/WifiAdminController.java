@@ -7,6 +7,7 @@ import com.naver.naverspabackend.dto.WifiProductDto;
 import com.naver.naverspabackend.exception.WifiException;
 import com.naver.naverspabackend.response.ApiResult;
 import com.naver.naverspabackend.service.wifi.WifiAdminService;
+import com.naver.naverspabackend.service.wifi.WifiPlanChecker;
 import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
@@ -24,6 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class WifiAdminController {
 
     private final WifiAdminService adminService;
+    private final WifiPlanChecker wifiPlanChecker;
 
     /* ---------- 상품 ---------- */
 
@@ -123,7 +125,7 @@ public class WifiAdminController {
     @PostMapping("/member/point/adjust")
     public ApiResult<?> adjustPoint(@RequestBody Map<String, Object> param, @TokenUser UserDto admin) {
         adminService.adjustPoint(Long.valueOf(param.get("memberId").toString()),
-            (int) Double.parseDouble(param.get("amount").toString()), (String) param.get("memo"), admin.getEmail());
+            (int) Double.parseDouble(param.get("amount").toString()), (String) param.get("memo"), admin.getEmail(), Boolean.TRUE.equals(param.get("notify")));
         return ApiResult.succeed(null, null);
     }
 
@@ -132,7 +134,7 @@ public class WifiAdminController {
     public ApiResult<?> grantPoints(@RequestBody Map<String, Object> param, @TokenUser UserDto admin) {
         List<Map<String, Object>> rows = (List<Map<String, Object>>) param.get("rows");
         if (rows == null || rows.isEmpty()) throw new WifiException("지급할 데이터가 없습니다.");
-        return ApiResult.succeed(adminService.grantPoints(rows, (String) param.get("memo"), admin.getEmail()), null);
+        return ApiResult.succeed(adminService.grantPoints(rows, (String) param.get("memo"), admin.getEmail(), Boolean.TRUE.equals(param.get("notify"))), null);
     }
 
     /* ---------- 주문 ---------- */
@@ -140,6 +142,13 @@ public class WifiAdminController {
     @PostMapping("/order/list")
     public ApiResult<?> orderList(@RequestBody Map<String, Object> param) {
         return ApiResult.succeed(adminService.orderList(param), null);
+    }
+
+    /** 사용 기간·상태를 지금 TUGE 에서 다시 받아 옴 (매시 20분 배치와 같은 일, 종료 알림은 안 보냄) */
+    @PostMapping("/order/plan-check")
+    public ApiResult<?> orderPlanCheck() {
+        wifiPlanChecker.run(false);
+        return ApiResult.succeed(null, null);
     }
 
     @PostMapping("/order/retry")

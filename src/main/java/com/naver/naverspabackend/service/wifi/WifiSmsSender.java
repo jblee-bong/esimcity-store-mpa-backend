@@ -36,6 +36,8 @@ public class WifiSmsSender {
     public static final String WF_REFUND_DONE = "WF_REFUND_DONE";
     public static final String WF_REFUND_REJECT = "WF_REFUND_REJECT";
     public static final String WF_POINT_EXPIRE = "WF_POINT_EXPIRE";
+    public static final String WF_POINT_ADJUST = "WF_POINT_ADJUST"; // 관리자 포인트 지급·차감 (amount, memo, balance)
+    public static final String SH_EARN = "SH_EARN";                 // 구매 적립 (productName, earnPoint, balance, orderNo)
     public static final String WF_ADM_TOPUP_FAIL = "WF_ADM_TOPUP_FAIL";
     public static final String WF_ADM_CANCEL_FAIL = "WF_ADM_CANCEL_FAIL";
     public static final String WF_ADM_AMOUNT = "WF_ADM_AMOUNT";

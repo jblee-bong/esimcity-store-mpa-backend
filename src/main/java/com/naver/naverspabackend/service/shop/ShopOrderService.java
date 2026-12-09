@@ -1,5 +1,6 @@
 package com.naver.naverspabackend.service.shop;
 
+import com.naver.naverspabackend.util.SourceUtil;
 import com.naver.naverspabackend.dto.OrderDto;
 import com.naver.naverspabackend.dto.ShopOrderDto;
 import com.naver.naverspabackend.dto.WifiMemberDto;
@@ -25,6 +26,7 @@ import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.math.NumberUtils;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -56,6 +58,9 @@ public class ShopOrderService {
     /** 결제 열기 전까지 false (발급 연결 전에는 실제 결제를 받지 않음) */
     @Value("${shop.orderEnabled:false}")
     private boolean orderEnabled;
+
+    @Value("${payup.feeRate:0.0198}")
+    private double feeRate;
 
     @Value("${wifi.pointValidDays:365}")
     private int pointValidDays;
@@ -110,6 +115,7 @@ public class ShopOrderService {
         order.setTotalKrw(price);
         order.setPointUsed(point);
         order.setPayKrw(price - point);
+        order.setEarnPoint(esimEarn(price - point, NumberUtils.toDouble(String.valueOf(shopReviewService.settings().get("ESEARN")), 1))); // 관리자 리뷰 관리 화면에서 바꿈, 없으면 1%
         order.setEmail(email);
         order.setTel(tel);
         return startPayment(order);
@@ -178,6 +184,7 @@ public class ShopOrderService {
     /** 주문 저장 → 포인트만이면 바로 결제 완료, 아니면 PayUp 결제창 주소 */
     private Map<String, Object> startPayment(ShopOrderDto order) {
         order.setPaymentStatus(order.getPayKrw() == 0 ? "POINT_ONLY" : "PAY_READY");
+        order.setSource(SourceUtil.current());
         shopMapper.insertOrder(order);
 
         Map<String, Object> r = new HashMap<>();
@@ -285,6 +292,8 @@ public class ShopOrderService {
             o.setCancelQuantity(0);
             o.setUnitPrice(String.valueOf(order.getTotalKrw()));
             o.setTotalPaymentAmount(String.valueOf(order.getTotalKrw()));
+            // 주문목록 정산가·순익용 (자사몰 주문 화면과 같은 식: 카드 결제액 - PG 수수료). 순익은 발급 배치가 원가 넣을 때 계산
+            o.setExpectedSettlementAmount(String.valueOf(order.getPayKrw() - Math.round(order.getPayKrw() * feeRate)));
             o.setOrderingUseStatus(2); // 발주처리 불필요
             o.setSendStatus("0");
             orderMapper.insertOrder(o);
@@ -306,16 +315,30 @@ public class ShopOrderService {
             shopMapper.setShipStatus(order.getId(), "READY", "CANCELED");
             return;
         }
-        if (order.getEarnPoint() > 0) {
-            wifiMapper.addPoint(order.getMemberId(), order.getEarnPoint());
-            Calendar c = Calendar.getInstance();
-            c.add(Calendar.DATE, pointValidDays);
-            wifiMapper.extendPointExpire(order.getMemberId(), c.getTime());
-            pointLog(order.getMemberId(), order.getEarnPoint(), "EARN", "구매 적립 " + order.getOrderNo());
-        }
+        earn(order);
         smsSender.alertAdmin("SH_ADM_DEVICE_ORDER", WifiSmsSender.params("orderNo", order.getOrderNo(), "productName", order.getProductName()),
             "자사몰 장비 주문 " + order.getOrderNo() + " / " + StringUtils.abbreviate(order.getProductName(), 40) + " 발송해 주세요");
         log.info("[SHOP] 장비 결제 완료 orderNo={} units={} earn={}", order.getOrderNo(), units, order.getEarnPoint());
+    }
+
+    /** 구매 적립 포인트 지급 (장비: 결제 완료, eSIM: 발급 완료) */
+    private void earn(ShopOrderDto order) {
+        if (order.getEarnPoint() <= 0) return;
+        wifiMapper.addPoint(order.getMemberId(), order.getEarnPoint());
+        Calendar c = Calendar.getInstance();
+        c.add(Calendar.DATE, pointValidDays);
+        wifiMapper.extendPointExpire(order.getMemberId(), c.getTime());
+        pointLog(order.getMemberId(), order.getEarnPoint(), "EARN", "구매 적립 " + order.getOrderNo());
+        WifiMemberDto m = wifiMapper.findMemberById(order.getMemberId());
+        String bal = WifiSmsSender.won(m == null ? 0 : m.getPointBalance());
+        smsSender.talk(order.getTel(), WifiSmsSender.SH_EARN, WifiSmsSender.params("productName", order.getProductName(),
+                "earnPoint", WifiSmsSender.won(order.getEarnPoint()), "balance", bal, "orderNo", order.getOrderNo()),
+            "[이심시티] 구매 적립 " + WifiSmsSender.won(order.getEarnPoint()) + "P 들어왔어요. 보유 " + bal + "P");
+    }
+
+    /** eSIM 적립 포인트: 카드 결제액 × 적립률(%), 1P 미만 버림 */
+    static int esimEarn(int payKrw, double percent) {
+        return percent <= 0 ? 0 : (int) Math.floor(payKrw * percent / 100 + 1e-6);
     }
 
     private void pointLog(long memberId, int amount, String reason, String memo) {
@@ -341,6 +364,15 @@ public class ShopOrderService {
                 "courier", c, "trackingNo", t), // 알림톡 버튼은 주문 확인 화면(/shop/order/#{orderNo}), 문자에만 조회 링크
                 "[이심시티] 주문하신 " + StringUtils.abbreviate(o.getProductName(), 30) + " 을(를) 보냈어요. " + c + " " + t + " 배송 조회: " + link);
         }
+    }
+
+    /** 장비 반품 입고: 재고 + 대수, 원가 0 (주문 목록). 불량·파손이라 못 팔면 누르지 않음 = 원가 손해로 남음 */
+    @Transactional
+    public void restock(String orderNo) {
+        ShopOrderDto o = shopMapper.findOrderByNo(orderNo);
+        if (o == null || shopMapper.markRestocked(orderNo) == 0) throw new WifiException("환불하고 발송했던 장비 주문만 반품 입고할 수 있어요 (이미 입고했으면 안 돼요).");
+        shopMapper.returnStock(o.getProductCode(), o.getUnitCount() == null ? 1 : o.getUnitCount());
+        log.info("[SHOP] 반품 입고 orderNo={} units={}", orderNo, o.getUnitCount());
     }
 
     public void deliver(String orderNo) {
@@ -380,7 +412,7 @@ public class ShopOrderService {
                     ((Number) r.get("ageMin")).longValue());
                 long id = ((Number) r.get("id")).longValue();
                 if (issue == Issue.DONE) {
-                    shopMapper.updateIssue(id, "DONE", null);
+                    if (shopMapper.updateIssue(id, "DONE", null) > 0) earn(shopMapper.findOrderByNo(orderNo)); // 이미 DONE 이면 0 → 두 번 안 줌
                 } else if (issue == Issue.CHECK) {
                     shopMapper.updateIssue(id, "CHECK", "발송 상태 " + r.get("sendStatus") + " · 관리자 확인 필요");
                     log.error("[SHOP] 발급 확인 필요 orderNo={} sendStatus={}", orderNo, r.get("sendStatus"));
@@ -489,7 +521,8 @@ public class ShopOrderService {
         }
         // 구매 적립 포인트는 환불한 비율만큼 회수 (잔액이 모자라면 남은 만큼만)
         int base = o.getPayKrw() + o.getPointUsed();
-        int claw = base == 0 ? 0 : (int) ((long) o.getEarnPoint() * (refundKrw + refundPoint) / base);
+        boolean earned = "DEVICE".equals(o.getProductType()) || "DONE".equals(o.getIssueStatus()); // eSIM 은 발급 완료 때 지급됨
+        int claw = base == 0 || !earned ? 0 : (int) ((long) o.getEarnPoint() * (refundKrw + refundPoint) / base);
         if (claw > 0) {
             WifiMemberDto m = wifiMapper.findMemberById(o.getMemberId());
             int take = Math.min(claw, m == null ? 0 : m.getPointBalance());

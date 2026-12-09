@@ -39,6 +39,7 @@ public class ShopOrderDto {
     private String pgTransactionId;
     private String issueStatus;
     private String issueError;
+    private String source;         // 주문 유입 경로 (SourceUtil)
     private Date registDt;
     private Date paidDt;
     private String refundStatus;   // REQUESTED / DONE / REJECTED

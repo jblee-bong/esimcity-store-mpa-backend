@@ -147,6 +147,8 @@ public interface ShopMapper {
 
     int setCostRefund(@Param("orderNo") String orderNo, @Param("krw") int krw);
 
+    int markRestocked(@Param("orderNo") String orderNo);
+
     int shipOrder(@Param("orderNo") String orderNo, @Param("courier") String courier, @Param("trackingNo") String trackingNo);
 
     List<Map<String, Object>> adminSelectDevices();
@@ -166,6 +168,19 @@ public interface ShopMapper {
     Map<String, Object> selectReviewSummary(@Param("code") String code);
 
     List<Map<String, Object>> selectReviews(@Param("code") String code, @Param("limit") int limit);
+
+    Map<String, Object> selectExtReviewSummary(@Param("code") String code);
+
+    /** 네이버 상품주문번호 → 자사 상품코드 (TB_ORDER 원상품번호 → 판매처 상품) */
+    String findCodeByNaverProductOrder(@Param("productOrderId") String productOrderId);
+
+    /** 외부 판매처 상품명 → 자사 상품코드 */
+    String findCodeByListingName(@Param("name") String name);
+
+    int hideExtReview(@Param("sourceKey") String sourceKey);
+
+    /** 1 = 새로 넣음, 2 = 바뀜, 0 = 그대로 */
+    int upsertExtReview(Map<String, Object> p);
 
     Map<String, Object> findReviewByOrderId(@Param("shopOrderId") long shopOrderId);
 

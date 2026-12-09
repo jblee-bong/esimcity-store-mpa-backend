@@ -1,5 +1,7 @@
 package com.naver.naverspabackend.resolver;
 
+import javax.servlet.http.HttpServletRequest;
+import com.naver.naverspabackend.security.token.JwtFilter;
 import com.naver.naverspabackend.annotation.TokenUser;
 import com.naver.naverspabackend.common.RequestHolder;
 import com.naver.naverspabackend.common.RequestHolderKey;
@@ -21,7 +23,6 @@ import org.springframework.web.method.support.ModelAndViewContainer;
 @RequiredArgsConstructor
 public class UserDecodeResolver implements HandlerMethodArgumentResolver {
 
-    private final String AUTHORIZATION_KEY = "Authorization";
 
     private final TokenProvider tokenProvider;
 
@@ -34,12 +35,11 @@ public class UserDecodeResolver implements HandlerMethodArgumentResolver {
 
     @Override
     public Object resolveArgument(MethodParameter parameter, ModelAndViewContainer mavContainer, NativeWebRequest webRequest, WebDataBinderFactory binderFactory) throws Exception {
-        String authorizationHeader = webRequest.getHeader(AUTHORIZATION_KEY);
-        log.info(authorizationHeader);
-        if (authorizationHeader == null) {
+        // 헤더 또는 관리자 쿠키. 토큰 원문은 로그에 남기지 않음
+        String jwtToken = JwtFilter.resolveToken(webRequest.getNativeRequest(HttpServletRequest.class));
+        if (jwtToken == null || jwtToken.isEmpty() || tokenProvider.isRefreshToken(jwtToken)) {
             return null;
         }
-        String jwtToken = authorizationHeader.substring(7);
         Authentication authentication = tokenProvider.getAuthentication(jwtToken);
         String userEmail = authentication.getName();
         String role = authentication.getAuthorities().iterator().next().toString();

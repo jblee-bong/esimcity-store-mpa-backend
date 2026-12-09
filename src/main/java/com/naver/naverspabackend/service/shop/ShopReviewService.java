@@ -7,18 +7,31 @@ import com.naver.naverspabackend.exception.WifiException;
 import com.naver.naverspabackend.mybatis.mapper.ShopMapper;
 import com.naver.naverspabackend.mybatis.mapper.WifiMapper;
 import com.naver.naverspabackend.service.wifi.WifiSmsSender;
+import java.io.InputStream;
 import java.math.BigDecimal;
+import java.text.ParseException;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.DataFormatter;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,7 +45,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class ShopReviewService {
 
-    public static final String[] SETTING_CODES = {"RVTXT", "RVPHO", "RVMIN", "RVMAX"};
+    public static final String[] SETTING_CODES = {"RVTXT", "RVPHO", "RVMIN", "RVMAX", "ESEARN"};
     private static final int MAX_IMAGES = 5;
     private static final long SHIPPED_AUTO_DAYS = 3;
 
@@ -101,7 +114,7 @@ public class ShopReviewService {
         for (String cd : SETTING_CODES) {
             String v = StringUtils.trimToEmpty(values.get(cd) == null ? null : values.get(cd).toString());
             if (!v.matches("\\d{1,6}(\\.\\d{1,2})?")) throw new WifiException(cd + " 값을 0 이상 숫자로 입력해 주세요.");
-            if (("RVTXT".equals(cd) || "RVPHO".equals(cd)) && new BigDecimal(v).compareTo(BigDecimal.valueOf(100)) > 0) throw new WifiException("비율은 100% 이하로 입력해 주세요.");
+            if (("RVTXT".equals(cd) || "RVPHO".equals(cd) || "ESEARN".equals(cd)) && new BigDecimal(v).compareTo(BigDecimal.valueOf(100)) > 0) throw new WifiException("비율은 100% 이하로 입력해 주세요.");
             shopMapper.saveShopCode(cd, v);
         }
     }
@@ -114,7 +127,7 @@ public class ShopReviewService {
 
     /* ---------- 공개 ---------- */
 
-    /** 상품 리뷰 {avg, count, photoCount, list}. 작성자는 휴대폰 가림 */
+    /** 상품 리뷰 {avg, count, photoCount, list, ext:{avg, count}}. 작성자는 휴대폰 가림. ext = 네이버 리뷰 건수·평점만 (글은 작성자 동의 없이 못 씀, 구글 별점엔 안 씀) */
     public Map<String, Object> productReviews(String code) {
         Map<String, Object> r = new HashMap<>(shopMapper.selectReviewSummary(code));
         // shortcut: 최신 50개만. 리뷰가 많아지면 페이지 나누기
@@ -125,11 +138,74 @@ public class ShopReviewService {
             v.put("images", images((String) v.get("images")));
         }
         r.put("list", list);
+        r.put("ext", shopMapper.selectExtReviewSummary(code));
         return r;
     }
 
     private static List<String> images(String s) {
         return s == null ? new ArrayList<>() : Arrays.stream(s.split("\n")).map(String::trim).filter(x -> !x.isEmpty()).collect(Collectors.toList());
+    }
+
+    /* ---------- 네이버 리뷰 엑셀 (판매자센터 > 리뷰관리 > 엑셀 다운로드) ---------- */
+
+    /** "2026.12.08. 11:31:28" → Date */
+    static Date naverDate(String s) throws ParseException {
+        String t = s.trim().replaceAll("\\.\\s*", "-").replaceAll("-$", "").replaceAll("-(\\d{2}:)", " $1");
+        return new SimpleDateFormat(t.length() > 10 ? "yyyy-MM-dd HH:mm:ss" : "yyyy-MM-dd").parse(t);
+    }
+
+    /**
+     * 건수·평점만 저장 (리뷰 글·작성자는 네이버 안내상 동의 없이 자사몰 노출 불가). 별점 상관없이 전부 (골라 넣으면 기만광고). 전시상태가 정상인 것만 넣고, 블라인드 등으로 바뀐 건 이미 넣었으면 숨김.
+     * 같은 리뷰글번호는 다시 올리면 별점·내용·전시상태만 갱신. 상품: 상품주문번호 → 네이버 주문 → 원상품번호, 안 되면 상품명
+     */
+    @Transactional
+    public Map<String, Object> importNaverReviews(InputStream in) throws Exception {
+        int inserted = 0, updated = 0, same = 0, noProduct = 0, bad = 0, notShown = 0;
+        Set<String> missingNames = new LinkedHashSet<>();
+        Map<String, String> codeByNo = new HashMap<>(); // 상품번호 → 상품코드 (한 번 찾으면 재사용)
+        DataFormatter fmt = new DataFormatter();
+        try (Workbook wb = WorkbookFactory.create(in)) {
+            Sheet sh = wb.getSheetAt(0);
+            Map<String, Integer> col = new HashMap<>();
+            for (Cell c : sh.getRow(0)) col.put(fmt.formatCellValue(c).trim(), c.getColumnIndex());
+            for (String need : new String[] {"상품번호", "상품명", "구매자평점", "리뷰등록일", "리뷰글번호", "전시상태", "상품주문번호"}) {
+                if (!col.containsKey(need)) throw new IllegalArgumentException("네이버 리뷰 엑셀이 아니에요. '" + need + "' 칸이 없어요.");
+            }
+            for (int i = 1; i <= sh.getLastRowNum(); i++) {
+                Row r = sh.getRow(i);
+                if (r == null) continue;
+                Function<String, String> v = k -> StringUtils.trimToNull(fmt.formatCellValue(r.getCell(col.get(k))));
+                String key = v.apply("리뷰글번호");
+                int rating = (int) Math.round(Double.parseDouble(StringUtils.defaultIfEmpty(v.apply("구매자평점"), "0")));
+                if (key == null || rating < 1 || rating > 5 || v.apply("리뷰등록일") == null) { bad++; continue; }
+                if (!"정상".equals(v.apply("전시상태"))) { shopMapper.hideExtReview(key); notShown++; continue; }
+                String no = StringUtils.defaultString(v.apply("상품번호")), name = v.apply("상품명");
+                String code = codeByNo.get(no);
+                if (code == null) {
+                    String po = v.apply("상품주문번호");
+                    code = po == null ? null : shopMapper.findCodeByNaverProductOrder(po);
+                    if (code == null && name != null) code = shopMapper.findCodeByListingName(name);
+                    if (code != null) codeByNo.put(no, code);
+                }
+                if (code == null) { noProduct++; missingNames.add(no + " " + StringUtils.defaultString(name)); continue; }
+                Map<String, Object> p = new HashMap<>();
+                p.put("sourceKey", key);
+                p.put("productCode", code);
+                p.put("rating", rating);
+                p.put("reviewDt", naverDate(v.apply("리뷰등록일")));
+                int n = shopMapper.upsertExtReview(p);
+                if (n == 1) inserted++; else if (n == 2) updated++; else same++;
+            }
+        }
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("inserted", inserted);
+        res.put("updated", updated);
+        res.put("same", same);
+        res.put("noProduct", noProduct);
+        res.put("bad", bad);
+        res.put("notShown", notShown);
+        res.put("missingProducts", new ArrayList<>(missingNames));
+        return res;
     }
 
     /* ---------- 손님 ---------- */

@@ -14,10 +14,10 @@
     </select>
 
     <insert id="insertMember" parameterType="com.naver.naverspabackend.dto.WifiMemberDto" useGeneratedKeys="true" keyProperty="id">
-        insert into TB_WIFI_MEMBER (tel, status, point_balance, privacy_agree_dt, marketing_agree_yn, regist_dt)
+        insert into TB_WIFI_MEMBER (tel, status, point_balance, privacy_agree_dt, marketing_agree_yn, join_source, regist_dt)
         values (#{tel}, #{status}, #{pointBalance},
                 <choose><when test='status == "ACTIVE"'>now()</when><otherwise>null</otherwise></choose>,
-                ifnull(#{marketingAgreeYn}, 'N'), now())
+                ifnull(#{marketingAgreeYn}, 'N'), #{joinSource}, now())
     </insert>
 
     <update id="activateMember">

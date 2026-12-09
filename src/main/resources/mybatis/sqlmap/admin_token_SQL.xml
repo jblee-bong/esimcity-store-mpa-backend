@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.naver.naverspabackend.mybatis.mapper.AdminTokenMapper">
+    <insert id="insert">
+        INSERT INTO TB_ADMIN_REFRESH_TOKEN (user_email, token_hash, expires_dt)
+        VALUES (#{email}, #{hash}, FROM_UNIXTIME(#{expiresMs} / 1000))
+    </insert>
+    <delete id="deleteByHash">
+        DELETE FROM TB_ADMIN_REFRESH_TOKEN WHERE token_hash = #{hash}
+    </delete>
+    <delete id="deleteByEmail">
+        DELETE FROM TB_ADMIN_REFRESH_TOKEN WHERE user_email = #{email}
+    </delete>
+    <delete id="deleteExpired">
+        DELETE FROM TB_ADMIN_REFRESH_TOKEN WHERE expires_dt &lt; NOW()
+    </delete>
+</mapper>

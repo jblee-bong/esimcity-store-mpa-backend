@@ -315,10 +315,10 @@
     <insert id="insertOrder" parameterType="com.naver.naverspabackend.dto.ShopOrderDto" useGeneratedKeys="true" keyProperty="id">
         INSERT INTO TB_SHOP_ORDER (order_no, member_id, listing_sku_id, sku_id, product_code, product_type, unit_count, product_name,
                                    esim_type, esim_product_id, days, total_krw, ship_krw, point_used, pay_krw, earn_point, email, tel,
-                                   ship_name, ship_tel, ship_zip, ship_addr1, ship_addr2, ship_memo, ship_status, payment_status, issue_status)
+                                   ship_name, ship_tel, ship_zip, ship_addr1, ship_addr2, ship_memo, ship_status, payment_status, issue_status, source)
         VALUES (#{orderNo}, #{memberId}, #{listingSkuId}, #{skuId}, #{productCode}, #{productType}, #{unitCount}, #{productName},
                 #{esimType}, #{esimProductId}, #{days}, #{totalKrw}, #{shipKrw}, #{pointUsed}, #{payKrw}, #{earnPoint}, #{email}, #{tel},
-                #{shipName}, #{shipTel}, #{shipZip}, #{shipAddr1}, #{shipAddr2}, #{shipMemo}, #{shipStatus}, #{paymentStatus}, 'READY')
+                #{shipName}, #{shipTel}, #{shipZip}, #{shipAddr1}, #{shipAddr2}, #{shipMemo}, #{shipStatus}, #{paymentStatus}, 'READY', #{source})
     </insert>
     <select id="findOrderByNo" resultType="com.naver.naverspabackend.dto.ShopOrderDto">
         SELECT * FROM TB_SHOP_ORDER WHERE order_no = #{orderNo}
@@ -335,7 +335,7 @@
         WHERE id = #{id} AND payment_status = #{from}
     </update>
     <update id="updateIssue">
-        UPDATE TB_SHOP_ORDER SET issue_status = #{status}, issue_error = #{error} WHERE id = #{id}
+        UPDATE TB_SHOP_ORDER SET issue_status = #{status}, issue_error = #{error} WHERE id = #{id} AND issue_status &lt;&gt; #{status}
     </update>
 
     <update id="adminUpdateSkuUsable">
@@ -372,7 +372,7 @@
     </update>
     <!-- 발급 결과 확인 대상: 결제 끝났고 아직 READY 인 주문 -->
     <select id="selectIssuingOrders" resultType="map">
-        SELECT so.id, so.order_no AS orderNo, o.send_status AS sendStatus, o.esim_iccid AS esimIccid,
+        SELECT so.id, so.order_no AS orderNo, CAST(o.send_status AS CHAR) AS sendStatus, o.esim_iccid AS esimIccid,
                o.esim_api_request_id AS esimApiRequestId,
                TIMESTAMPDIFF(MINUTE, COALESCE(so.paid_dt, so.regist_dt), NOW()) AS ageMin
         FROM TB_SHOP_ORDER so
@@ -429,9 +429,10 @@
                so.ship_name AS shipName, so.ship_tel AS shipTel, so.ship_zip AS shipZip, so.ship_addr1 AS shipAddr1,
                so.ship_addr2 AS shipAddr2, so.ship_memo AS shipMemo, so.ship_status AS shipStatus,
                so.courier, so.tracking_no AS trackingNo, so.shipped_dt AS shippedDt,
-               CASE WHEN so.product_type = 'DEVICE' THEN cp.unit_cost * so.unit_count
+               -- 장비: 발송 전 취소(CANCELED)·반품 입고(restock_dt)면 재고로 돌아와서 원가 0
+               CASE WHEN so.product_type = 'DEVICE' THEN IF(so.ship_status = 'CANCELED' OR so.restock_dt IS NOT NULL, 0, cp.unit_cost * so.unit_count)
                     ELSE CAST(NULLIF(o.total_origin_amount, '') AS DECIMAL(14,0)) END AS costKrw,
-               so.cost_refund_krw AS costRefundKrw,
+               so.cost_refund_krw AS costRefundKrw, so.restock_dt AS restockDt, so.source,
                ROUND((so.pay_krw - so.refund_krw) * #{feeRate}) AS feeKrw
         FROM TB_SHOP_ORDER so
         LEFT JOIN TB_ORDER o ON o.id = so.order_id
@@ -494,6 +495,12 @@
     <update id="setCostRefund">
         UPDATE TB_SHOP_ORDER SET cost_refund_krw = #{krw}
         WHERE order_no = #{orderNo} AND payment_status IN ('REFUNDED', 'PARTIAL_REFUNDED')
+    </update>
+    <!-- 장비 반품 입고: 환불했고 손님에게 간 장비가 다시 팔 수 있는 상태로 돌아옴 (한 번만) -->
+    <update id="markRestocked">
+        UPDATE TB_SHOP_ORDER SET restock_dt = NOW()
+        WHERE order_no = #{orderNo} AND product_type = 'DEVICE' AND restock_dt IS NULL
+          AND payment_status IN ('REFUNDED', 'PARTIAL_REFUNDED') AND ship_status IN ('SHIPPED', 'DELIVERED')
     </update>
     <update id="setShipStatus">
         UPDATE TB_SHOP_ORDER SET ship_status = #{to} WHERE id = #{id} AND ship_status = #{from}
@@ -566,6 +573,33 @@
         ORDER BY rv.id DESC
         LIMIT #{limit}
     </select>
+    <select id="selectExtReviewSummary" resultType="map">
+        SELECT ROUND(AVG(rating), 1) AS avg, COUNT(*) AS count
+        FROM TB_SHOP_REVIEW_EXT WHERE product_code = #{code} AND visible_yn = 'Y'
+    </select>
+    <select id="findCodeByNaverProductOrder" resultType="string">
+        SELECT cp.code FROM TB_ORDER o
+        JOIN TB_CHANNEL ch ON ch.store_id = o.store_id
+        JOIN TB_CHANNEL_LISTING l ON l.channel_id = ch.id AND l.external_product_no = o.origin_product_no
+        JOIN TB_CATALOG_PRODUCT cp ON cp.id = l.product_id
+        WHERE o.product_order_id = #{productOrderId}
+        LIMIT 1
+    </select>
+    <select id="findCodeByListingName" resultType="string">
+        SELECT cp.code FROM TB_CHANNEL_LISTING l
+        JOIN TB_CHANNEL ch ON ch.id = l.channel_id AND ch.store_id IS NOT NULL
+        JOIN TB_CATALOG_PRODUCT cp ON cp.id = l.product_id
+        WHERE l.name = #{name}
+        LIMIT 1
+    </select>
+    <update id="hideExtReview">
+        UPDATE TB_SHOP_REVIEW_EXT SET visible_yn = 'N' WHERE source = 'NAVER' AND source_key = #{sourceKey}
+    </update>
+    <insert id="upsertExtReview" parameterType="map">
+        INSERT INTO TB_SHOP_REVIEW_EXT (source, source_key, product_code, rating, review_dt, visible_yn)
+        VALUES ('NAVER', #{sourceKey}, #{productCode}, #{rating}, #{reviewDt}, 'Y')
+        ON DUPLICATE KEY UPDATE rating = VALUES(rating), visible_yn = 'Y'
+    </insert>
     <select id="findReviewByOrderId" resultType="map">
         SELECT id, rating, content, images, point, visible_yn AS visibleYn, reply, reply_dt AS replyDt, regist_dt AS registDt
         FROM TB_SHOP_REVIEW WHERE shop_order_id = #{shopOrderId}

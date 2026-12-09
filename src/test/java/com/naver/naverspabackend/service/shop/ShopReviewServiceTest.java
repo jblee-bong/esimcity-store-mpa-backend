@@ -1,5 +1,6 @@
 package com.naver.naverspabackend.service.shop;
 
+import static com.naver.naverspabackend.service.shop.ShopReviewService.naverDate;
 import static com.naver.naverspabackend.service.shop.ShopReviewService.notReviewable;
 import static com.naver.naverspabackend.service.shop.ShopReviewService.reviewPoint;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -7,10 +8,18 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import com.naver.naverspabackend.dto.ShopOrderDto;
+import java.text.SimpleDateFormat;
 import java.util.Date;
 import org.junit.jupiter.api.Test;
 
 class ShopReviewServiceTest {
+    @Test
+    void naverExcel() throws Exception {
+        SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
+        assertEquals("2026-12-08 11:31:28", f.format(naverDate("2026.12.08. 11:31:28")));
+        assertEquals("2026-12-08 00:00:00", f.format(naverDate("2026.12.08.")));
+    }
+
     @Test
     void point() {
         assertEquals(900, reviewPoint(88000, 1, 100, 5000));     // 880 → 100 단위 반올림

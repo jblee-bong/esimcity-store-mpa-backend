@@ -1,5 +1,6 @@
 package com.naver.naverspabackend.service.wifi.impl;
 
+import com.naver.naverspabackend.util.SourceUtil;
 import com.naver.naverspabackend.dto.WifiDeviceDto;
 import com.naver.naverspabackend.dto.WifiMemberDto;
 import com.naver.naverspabackend.dto.WifiPointLogDto;
@@ -158,6 +159,7 @@ public class WifiAuthServiceImpl implements WifiAuthService {
             member.setTel(tel);
             member.setStatus("ACTIVE");
             member.setMarketingAgreeYn(marketingYn);
+            member.setJoinSource(SourceUtil.current());
             wifiMapper.insertMember(member);
         } else if ("PRE".equals(member.getStatus())) {
             wifiMapper.activateMember(member.getId(), marketingYn);

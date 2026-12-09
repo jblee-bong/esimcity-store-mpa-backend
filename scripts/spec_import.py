@@ -1,4 +1,4 @@
-# 국가별로고정리/{판매자상품코드}/*.html → TB_ESIM_SPEC INSERT SQL (데일리/총량제 섹션별 12항목)
+# 국가별로고정리/{판매자상품코드}/*.html → TB_ESIM_SPEC INSERT SQL (데일리/무제한/총량제 섹션별 12항목)
 # 사용: python -I spec_import.py <국가별로고정리 경로> <out.sql> <report.txt>
 import os, re, sys, html as H
 
@@ -18,18 +18,21 @@ def text(s):
 
 def parse(s):
     s = s.split('PLAN GUIDE')[0]
-    # 섹션 경계: "(데일리)" / "(총량제)" 헤더 주석
-    marks = [(m.start(), '데일리' if '데일리' in m.group(0) else '총량제')
-             for m in re.finditer(r'<!--[^>]*\((데일리|총량제)\)[^>]*-->', s)]
+    if '<!--' not in s:  # 스마트스토어 편집기에서 다시 내보낸 HTML 은 주석이 빠짐 → 헤더(h2)·라벨 앞에 경계 주석 복원
+        s = re.sub(r'(<h2[^>]*>\s*(데일리|무제한|총량제))', r'<!-- (\2) -->\1', s)
+        for label, _ in FIELDS:
+            s = re.sub(r'(<span[^>]*>\s*' + re.escape(label) + r'\s*</span>)', r'<!-- -->\1', s)
+    # 섹션 경계: "(데일리)" / "(무제한)" / "(총량제)" 헤더 주석
+    marks = [(m.start(), m.group(1)) for m in re.finditer(r'<!--[^>]*\((데일리|무제한|총량제)\)[^>]*-->', s)]
     secs = []
     for i, (pos, typ) in enumerate(marks):
         body = s[pos: marks[i + 1][0] if i + 1 < len(marks) else len(s)]
-        row = {'plan_type': 'DAILY' if typ == '데일리' else 'TOTAL'}
+        row = {'plan_type': {'데일리': 'DAILY', '무제한': 'UNLIMITED', '총량제': 'TOTAL'}[typ]}
         # 제목(나라명)·커버리지: 타입 글자 다음, 첫 라벨 전까지
         head = text(re.sub(r'<!--.*?-->', ' ', body, flags=re.S).split('통신사')[0])
         head = head.split(typ, 1)[1].strip() if typ in head else head
         parts = [p.strip() for p in head.split('✓')]
-        row['title'] = parts[0]
+        row['title'] = re.sub(r'^\(.*?\)\s*', '', parts[0])  # 무제한: '(평균 5Mbps 속도) 아루바' → '아루바'
         row['coverage'] = parts[1] if len(parts) > 1 else ''
         for label, col in FIELDS:
             m = re.search(r'<span[^>]*>\s*' + re.escape(label) + r'\s*</span>(.*?)(?=<!--|$)', body, flags=re.S)
@@ -68,7 +71,7 @@ for d in sorted(os.listdir(ROOT)):
             rep.append('섹션 중복(건너뜀): %s %s' % (d, r['plan_type']))
             continue
         seen.add((d, r['plan_type']))
-        empty = [c for _, c in FIELDS if not r[c] and not (c == 'data_reset' and r['plan_type'] == 'TOTAL')]
+        empty = [c for _, c in FIELDS if not r[c] and not (c == 'data_reset' and r['plan_type'] != 'DAILY') and not (c == 'topup' and r['plan_type'] == 'UNLIMITED')]
         if empty:
             rep.append('빈 항목: %s %s %s' % (d, r['plan_type'], empty))
         cols = ['seller_code', 'plan_type', 'title'] + [c for _, c in FIELDS]

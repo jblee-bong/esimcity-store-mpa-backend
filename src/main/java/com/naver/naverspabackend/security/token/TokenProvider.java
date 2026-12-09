@@ -17,6 +17,7 @@ import java.security.Key;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Date;
+import java.util.UUID;
 import java.util.stream.Collectors;
 import javax.servlet.http.HttpServletResponse;
 import lombok.extern.log4j.Log4j2;
@@ -39,8 +40,11 @@ public class TokenProvider {
 
     private static final String AUTHORITIES_KEY = "auth";
     private static final String BEARER_TYPE = "bearer";
-    private static final long ACCESS_TOKEN_EXPIRE_TIME = 1000 * 60 * 60;            // 1시간
-    private static final long REFRESH_TOKEN_EXPIRE_TIME = 1000 * 60 * 60 * 24 * 3;  // 3일
+    public static final long ACCESS_TOKEN_EXPIRE_TIME = 1000 * 60 * 60;            // 1시간
+    public static final long REFRESH_TOKEN_EXPIRE_TIME = 1000 * 60 * 60 * 24 * 3;  // 3일
+    // refresh token 표시: access 자리에 refresh 를 넣어 인증하는 것을 막음 (JwtFilter·UserDecodeResolver)
+    private static final String TYPE_KEY = "typ";
+    private static final String TYPE_REFRESH = "refresh";
 
 
     private final Key key;
@@ -72,6 +76,8 @@ public class TokenProvider {
         String refreshToken = Jwts.builder()
             .setSubject(authentication.getName())
             .claim(AUTHORITIES_KEY, authorities)
+            .claim(TYPE_KEY, TYPE_REFRESH)
+            .setId(UUID.randomUUID().toString()) // 같은 초에 두 번 발급해도 토큰(해시)이 겹치지 않게
             .setExpiration(new Date(now + REFRESH_TOKEN_EXPIRE_TIME))
             .signWith(key, io.jsonwebtoken.SignatureAlgorithm.HS512)
             .compact();
@@ -82,6 +88,11 @@ public class TokenProvider {
             .accessTokenExpiresIn(accessTokenExpiresIn.getTime())
             .refreshToken(refreshToken)
             .build();
+    }
+
+    /** refresh token 이면 true (서명·만료는 validateToken 으로 먼저 확인) */
+    public boolean isRefreshToken(String token) {
+        return TYPE_REFRESH.equals(parseClaims(token).get(TYPE_KEY));
     }
 
     public Authentication getAuthentication(String accessToken) {
