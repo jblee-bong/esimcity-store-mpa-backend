@@ -37,6 +37,9 @@ class WifiRefundTest {
     void setUp() {
         ReflectionTestUtils.setField(svc, "wifiMapper", mapper);
         ReflectionTestUtils.setField(svc, "payUpService", payUp);
+        WifiService wifi = mock(WifiService.class); // 일반결제 주문의 PG 취소는 PayUp 일반 취소로
+        when(wifi.cancelPg(any(), anyString())).thenAnswer(inv -> payUp.cancelPayment(((WifiOrderDto) inv.getArgument(0)).getPgTransactionId()));
+        ReflectionTestUtils.setField(svc, "wifiService", wifi);
         ReflectionTestUtils.setField(svc, "tuge", tuge);
         ReflectionTestUtils.setField(svc, "smsSender", mock(WifiSmsSender.class));
         order = new WifiOrderDto();
@@ -134,5 +137,19 @@ class WifiRefundTest {
     void refundOverPaidAmountRejected() {
         assertThrows(WifiException.class, () -> svc.processRefund("WF1", 10001, 0, "", "admin"));
         verify(mapper, never()).completeRefund(anyLong(), anyString(), anyString(), anyInt(), anyInt(), anyInt(), anyInt(), any());
+    }
+
+    @Test
+    void autoChargeOrderOnlyFullRefundBeforeStartAndTurnsOffAutoCharge() {
+        WifiAutoCharge auto = mock(WifiAutoCharge.class);
+        ReflectionTestUtils.setField(svc, "autoCharge", auto);
+        order.setSubscriptionId(5L);
+        order.setPlanStatus("INUSE");
+        assertThrows(WifiException.class, () -> svc.processRefund("WF1", 10000, 2000, "x", "admin")); // 시작됨
+        order.setPlanStatus("NOTACTIVE");
+        assertThrows(WifiException.class, () -> svc.processRefund("WF1", 5000, 0, "x", "admin"));     // 부분 환불
+        when(payUp.cancelPayment("PG1")).thenReturn("SUCCESS");
+        svc.processRefund("WF1", 10000, 2000, "x", "admin");
+        verify(auto).cancelIfActive(5L, "REFUND");
     }
 }

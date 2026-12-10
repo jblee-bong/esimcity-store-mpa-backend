@@ -37,6 +37,12 @@ public class WifiSmsSender {
     public static final String WF_REFUND_REJECT = "WF_REFUND_REJECT";
     public static final String WF_POINT_EXPIRE = "WF_POINT_EXPIRE";
     public static final String WF_POINT_ADJUST = "WF_POINT_ADJUST"; // 관리자 포인트 지급·차감 (amount, memo, balance)
+    // 자동충전 (템플릿 원문: 알림톡_템플릿.md "자동충전" 절)
+    public static final String WF_AUTO_ON = "WF_AUTO_ON";         // 자동충전 켜짐 (deviceSn, productName, cardName)
+    public static final String WF_AUTO_NOTICE = "WF_AUTO_NOTICE"; // 결제 예정 D-3 (deviceSn, productName, endDate, payAmount)
+    public static final String WF_AUTO_FAIL = "WF_AUTO_FAIL";     // 결제 실패·카드 확인 (deviceSn, productName, payAmount, reason)
+    public static final String WF_AUTO_OFF = "WF_AUTO_OFF";       // 자동충전 꺼짐 (deviceSn, productName, reason)
+    public static final String SH_REVIEW_ASK = "SH_REVIEW_ASK";     // 리뷰 요청, 구매 7일 뒤 (productName, textPoint, photoPoint, orderNo)
     public static final String SH_EARN = "SH_EARN";                 // 구매 적립 (productName, earnPoint, balance, orderNo)
     public static final String WF_ADM_TOPUP_FAIL = "WF_ADM_TOPUP_FAIL";
     public static final String WF_ADM_CANCEL_FAIL = "WF_ADM_CANCEL_FAIL";

@@ -1,6 +1,11 @@
 package com.naver.naverspabackend.service.wifi.impl;
 
 import com.google.gson.Gson;
+import com.google.zxing.BarcodeFormat;
+import com.google.zxing.EncodeHintType;
+import com.google.zxing.WriterException;
+import com.google.zxing.client.j2se.MatrixToImageWriter;
+import com.google.zxing.qrcode.QRCodeWriter;
 import com.naver.naverspabackend.dto.CodeDto;
 import com.naver.naverspabackend.dto.WifiCategoryDto;
 import com.naver.naverspabackend.dto.WifiDeviceDto;
@@ -14,14 +19,23 @@ import com.naver.naverspabackend.mybatis.mapper.WifiMapper;
 import com.naver.naverspabackend.service.payup.PayUpService;
 import com.naver.naverspabackend.service.wifi.WifiAdminService;
 import com.naver.naverspabackend.service.wifi.WifiAuthService;
+import com.naver.naverspabackend.service.wifi.WifiAutoCharge;
 import com.naver.naverspabackend.service.wifi.WifiPricing;
 import com.naver.naverspabackend.service.wifi.WifiService;
 import com.naver.naverspabackend.service.wifi.WifiSmsSender;
 import com.naver.naverspabackend.util.TugeDeviceUtil;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.math.BigDecimal;
+import java.security.SecureRandom;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeParseException;
+import java.util.Base64;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -54,6 +68,8 @@ public class WifiAdminServiceImpl implements WifiAdminService {
     private PayUpService payUpService;
     @Autowired
     private WifiSmsSender smsSender;
+    @Autowired
+    private WifiAutoCharge autoCharge;
 
     /** 페이업 수수료 1.8% + 부가세 = 1.98% (OrderController·ShopAdminController 와 같은 값) */
     @Value("${payup.feeRate:0.0198}")
@@ -383,6 +399,7 @@ public class WifiAdminServiceImpl implements WifiAdminService {
     public void releaseDevice(String sn, String adminId) {
         WifiDeviceDto d = wifiMapper.findDevice(sn);
         if (d == null || d.getMemberId() == null) throw new WifiException("등록된 장비가 아닙니다.");
+        autoCharge.cancelForDevice(sn, null);
         wifiMapper.releaseDevice(sn, null);
         wifiMapper.insertDeviceLog(sn, d.getMemberId(), "ADMIN_RELEASE", adminId);
     }
@@ -479,6 +496,84 @@ public class WifiAdminServiceImpl implements WifiAdminService {
         return c.getTime();
     }
 
+    /* ===================== 쿠폰 ===================== */
+
+    private final SecureRandom random = new SecureRandom();
+
+    @Override
+    @Transactional
+    public String createCoupons(List<Map<String, Object>> items, String expireDt, String memo, String adminId) {
+        LocalDate exp;
+        try {
+            exp = LocalDate.parse(StringUtils.trimToEmpty(expireDt));
+        } catch (DateTimeParseException e) {
+            throw new WifiException("등록 기한을 골라주세요.");
+        }
+        if (exp.isBefore(LocalDate.now(ZoneId.of("Asia/Seoul")))) throw new WifiException("등록 기한이 지난 날짜예요.");
+        String batchNo = "CP" + LocalDate.now(ZoneId.of("Asia/Seoul")).toString().replace("-", "").substring(2) + String.format("%04d", random.nextInt(10000));
+        List<Map<String, Object>> list = new ArrayList<>();
+        for (Map<String, Object> item : items == null ? new ArrayList<Map<String, Object>>() : items) {
+            Integer amount = intOrNull(item.get("amount"));
+            Integer count = intOrNull(item.get("count"));
+            if (amount == null || count == null || count == 0) continue;
+            if (amount <= 0 || amount > 1_000_000) throw new WifiException("포인트를 확인해주세요: " + amount);
+            if (count < 0) throw new WifiException("수량을 확인해주세요: " + count);
+            for (int i = 0; i < count; i++) {
+                Map<String, Object> c = new HashMap<>();
+                c.put("code", newCouponCode());
+                c.put("batchNo", batchNo);
+                c.put("amount", amount);
+                c.put("expireDt", exp.toString());
+                c.put("memo", StringUtils.abbreviate(StringUtils.trimToNull(memo), 200));
+                c.put("adminId", adminId);
+                list.add(c);
+            }
+        }
+        if (list.isEmpty()) throw new WifiException("만들 쿠폰 수량을 넣어주세요.");
+        if (list.size() > 2000) throw new WifiException("한 번에 2000장까지 만들 수 있어요.");
+        wifiMapper.insertCoupons(list); // 31^12 라 겹칠 일은 사실상 없음 (겹치면 unique 키로 실패 → 다시 만들기)
+        return batchNo;
+    }
+
+    String newCouponCode() {
+        StringBuilder b = new StringBuilder(12);
+        for (int i = 0; i < 12; i++) b.append(WifiService.COUPON_CHARS.charAt(random.nextInt(WifiService.COUPON_CHARS.length())));
+        return b.toString();
+    }
+
+    @Override
+    public List<Map<String, Object>> couponBatches() {
+        return wifiMapper.couponBatches();
+    }
+
+    @Override
+    public List<Map<String, Object>> couponList(String batchNo) {
+        List<Map<String, Object>> list = wifiMapper.couponList(batchNo);
+        for (Map<String, Object> c : list) {
+            String code = (String) c.get("code");
+            c.put("display", code.substring(0, 4) + "-" + code.substring(4, 8) + "-" + code.substring(8));
+            c.put("qr", qrDataUrl(appUrl + "/me?coupon=" + code));
+        }
+        return list;
+    }
+
+    @Override
+    public int deleteUnusedCoupons(String batchNo) {
+        if (StringUtils.isBlank(batchNo)) throw new WifiException("묶음을 골라주세요.");
+        return wifiMapper.deleteUnusedCoupons(batchNo);
+    }
+
+    private static String qrDataUrl(String text) {
+        try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            Map<EncodeHintType, Object> hints = new HashMap<>();
+            hints.put(EncodeHintType.MARGIN, 0);
+            MatrixToImageWriter.writeToStream(new QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 240, 240, hints), "png", out);
+            return "data:image/png;base64," + Base64.getEncoder().encodeToString(out.toByteArray());
+        } catch (WriterException | IOException e) {
+            throw new WifiException("QR 만들기 실패: " + e.getMessage());
+        }
+    }
+
     private void log(Long memberId, int amount, String reason, String adminId, String memo) {
         WifiPointLogDto pl = new WifiPointLogDto();
         pl.setMemberId(memberId);
@@ -562,7 +657,7 @@ public class WifiAdminServiceImpl implements WifiAdminService {
         if (o == null) throw new WifiException("주문이 없습니다.");
         if ("REFUND_FAILED".equals(o.getPaymentStatus())) {
             // 포인트는 이미 복구됨 → PG 취소만 다시
-            String r = payUpService.cancelPayment(o.getPgTransactionId());
+            String r = wifiService.cancelPg(o, "환불");
             if (!"SUCCESS".equals(r)) throw new WifiException("PG 취소 실패 (" + r + "). PayUp 관리자에서 확인해주세요.");
             wifiMapper.changePaymentStatus(o.getId(), "REFUND_FAILED", "REFUNDED", null);
             return;
@@ -582,7 +677,9 @@ public class WifiAdminServiceImpl implements WifiAdminService {
         if (o == null) throw new WifiException("주문이 없습니다.");
         if (StringUtils.isBlank(o.getTugeOrderNo())) throw new WifiException("TUGE 에 접수된 요금제가 없는 주문입니다.");
         if (o.getTugeCancelDt() != null) throw new WifiException("이미 TUGE 취소한 주문입니다.");
-        Map<String, Object> r = tuge.cancelOrder(o.getTugeOrderNo(), o.getDeviceSn());
+        Map<String, Object> r = o.getTugeOrderNo().startsWith(WifiServiceImpl.FAKE_TUGE_PREFIX)
+            ? new HashMap<>(Collections.singletonMap("code", "0000")) // dev 가짜 충전
+            : tuge.cancelOrder(o.getTugeOrderNo(), o.getDeviceSn());
         if (!TugeDeviceUtil.isOk(r)) throw new WifiException("TUGE 주문 취소 실패 (" + r.get("code") + " " + r.get("msg") + ")");
         wifiMapper.markTugeCanceled(o.getId());
         // 장비 화면 요금제 목록 캐시(5분)를 지워 취소가 바로 보이게
@@ -604,13 +701,17 @@ public class WifiAdminServiceImpl implements WifiAdminService {
         if (refundKrw < 0 || refundKrw > leftKrw) throw new WifiException("환불 금액은 0 ~ " + leftKrw + "원(남은 결제금액) 사이로 입력해주세요.");
         if (refundPoint < 0 || refundPoint > leftPoint) throw new WifiException("돌려줄 포인트는 0 ~ " + leftPoint + "P(남은 포인트) 사이로 입력해주세요.");
         if (refundKrw == 0 && refundPoint == 0) throw new WifiException("환불 금액이나 포인트를 입력해주세요.");
+        if (o.getSubscriptionId() != null) { // 자동충전: 시작 전 요금제 전액 환불만 (빌링 API 에 부분취소 없음)
+            if (o.getPlanStatus() != null && !"NOTACTIVE".equals(o.getPlanStatus())) throw new WifiException("사용을 시작한 자동충전 요금제는 환불하지 않아요.");
+            if (refundKrw != leftKrw || refundPoint != leftPoint) throw new WifiException("자동충전 주문은 전액 환불만 돼요. 금액 " + leftKrw + "원, 포인트 " + leftPoint + "P 를 넣어주세요.");
+        }
 
 
         String pgNote = "";
         if (refundKrw > 0) {
             boolean ok;
             if (o.getRefundKrw() == 0 && refundKrw == o.getPayKrw()) { // 처음부터 전액이면 일반 취소, 이미 부분취소했으면 남은 금액도 부분취소
-                ok = "SUCCESS".equals(payUpService.cancelPayment(o.getPgTransactionId()));
+                ok = "SUCCESS".equals(wifiService.cancelPg(o, "환불"));
             } else {
                 String partId = payUpService.partCancelPayment(o.getPgTransactionId(), refundKrw, "포켓와이파이 부분환불");
                 ok = partId != null;
@@ -631,6 +732,7 @@ public class WifiAdminServiceImpl implements WifiAdminService {
             wifiMapper.addPoint(o.getMemberId(), refundPoint);
             orderLog(o, refundPoint, "REFUND", adminId, "환불 " + orderNo);
         }
+        if (o.getSubscriptionId() != null) autoCharge.cancelIfActive(o.getSubscriptionId(), "REFUND"); // 대기 요금제를 환불하면 자동충전도 끔 (안 끄면 바로 다시 결제됨)
         // 결제 적립 포인트는 환불한 금액 비율만큼 회수 (잔액이 모자라면 남은 만큼만)
         int claw = o.getPayKrw() == 0 ? 0 : (int) ((long) o.getEarnPoint() * refundKrw / o.getPayKrw());
         if (claw > 0) {

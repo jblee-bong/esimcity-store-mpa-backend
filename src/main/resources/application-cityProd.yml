@@ -169,6 +169,11 @@ payup:
   comfirmURI: /api/v1/payment
   cancelURI: /api/v1/cancel
   apiKey: 47d91df9012f4213b7d8acfb85e8e70a
+  # 자동결제(NICE 빌링) - 키는 일반결제와 같음 (서버 주소만 다름)
+  billing:
+    baseUrl: https://api.payup.co.kr #운영URL
+    merchantId: ${payup.merchantId}
+    apiCertKey: ${payup.apiKey}
 
 # 검색광고 자동입찰
 # 파워링크/쇼핑 모두 추정입찰(average-position-bid) ±bidStep
@@ -192,6 +197,7 @@ naver-search-ad:
 shop:
   orderEnabled: true       # true = 실제 결제 받음. 자사몰 스토어(TB_STORE platform=shop) 넣고 소액 테스트할 때 켜기
   appUrl: https://www.esimcity.co.kr/shop   # 결제 후 주문 확인 화면으로 돌아갈 주소. 개발: http://localhost:3001/shop
+  reviewAskEnabled: true   # 리뷰 요청 알림톡(구매 7일 뒤, 매일 11시). SH_REVIEW_ASK 카카오 승인 뒤 true
 
 # 글로벌 포켓 WiFi (TUGE T8) 충전 - 비밀값(jwtKey, api.tugeDevice.*)은 프로필별 yml 에 넣을 것
 wifi:

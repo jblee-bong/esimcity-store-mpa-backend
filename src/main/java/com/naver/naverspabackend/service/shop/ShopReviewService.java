@@ -33,6 +33,7 @@ import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -58,6 +59,13 @@ public class ShopReviewService {
 
     @Value("${wifi.pointValidDays:365}")
     private int pointValidDays;
+
+    /** 리뷰 요청 알림톡 (SH_REVIEW_ASK 승인 뒤 true) */
+    @Value("${shop.reviewAskEnabled:false}")
+    private boolean reviewAskEnabled;
+
+    @Value("${shop.appUrl:https://www.esimcity.co.kr/shop}")
+    private String shopAppUrl;
 
     /** 리뷰 포인트: base(원) × rate(%) 를 100P 단위로, 최소·최대 적용. rate 0 이면 지급 안 함 */
     static int reviewPoint(int base, double rate, int min, int max) {
@@ -206,6 +214,31 @@ public class ShopReviewService {
         res.put("notShown", notShown);
         res.put("missingProducts", new ArrayList<>(missingNames));
         return res;
+    }
+
+    /* ---------- 리뷰 요청 알림톡 ---------- */
+
+    /** 매일 11시: 구매 7일 지났는데 리뷰 안 쓴 주문에 1회 (eSIM·장비 같음) */
+    @Scheduled(cron = "0 0 11 * * *", zone = "Asia/Seoul")
+    public void askReviews() {
+        if (!reviewAskEnabled) return;
+        Date now = new Date();
+        int sent = 0;
+        for (ShopOrderDto o : shopMapper.reviewAskTargets()) {
+            try {
+                if (notReviewable(o, now) != null) continue; // 장비 아직 배송 중 등 → 14일까지 다음 날 다시
+                int photo = pointFor(o, true);
+                if (photo <= 0 || shopMapper.markReviewAsk(o.getId()) == 0) continue;
+                int text = pointFor(o, false);
+                smsSender.talk(o.getTel(), WifiSmsSender.SH_REVIEW_ASK, WifiSmsSender.params("productName", o.getProductName(),
+                        "textPoint", WifiSmsSender.won(text), "photoPoint", WifiSmsSender.won(photo), "orderNo", o.getOrderNo()),
+                    "[이심시티] " + o.getProductName() + " 잘 쓰셨나요? 리뷰 남기면 최대 " + WifiSmsSender.won(photo) + "P 적립 " + shopAppUrl + "/order/" + o.getOrderNo());
+                sent++;
+            } catch (Exception e) {
+                log.error("[SHOP] 리뷰 요청 오류 orderNo={}", o.getOrderNo(), e);
+            }
+        }
+        if (sent > 0) log.info("[SHOP] 리뷰 요청 알림톡 {}건", sent);
     }
 
     /* ---------- 손님 ---------- */

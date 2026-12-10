@@ -6,6 +6,7 @@ import com.naver.naverspabackend.dto.WifiMemberDto;
 import com.naver.naverspabackend.dto.WifiOrderDto;
 import com.naver.naverspabackend.dto.WifiPointLogDto;
 import com.naver.naverspabackend.dto.WifiProductDto;
+import com.naver.naverspabackend.dto.WifiSubscriptionDto;
 import java.util.List;
 import java.util.Map;
 
@@ -48,8 +49,20 @@ public interface WifiService {
      */
     java.util.Map<String, Object> productsByCountries(WifiMemberDto member, String sn, java.util.List<String> isos);
 
-    /** 주문 생성. period = 일(월)수 (기간선택 상품만, 나머지는 1). 금액 = 판매가 x period. 포인트로 전액이면 바로 충전 */
-    Map<String, Object> createOrder(WifiMemberDto member, String sn, String productCode, int period, int usePoint, String startDate);
+    /**
+     * 주문 생성. period = 일(월)수 (기간선택 상품만, 나머지는 1). 금액 = 판매가 x period. 포인트로 전액이면 바로 충전.
+     * autoCharge = 자동충전 켜기: 일반 결제창 대신 카드등록(빌링) 페이지로 보냄
+     */
+    Map<String, Object> createOrder(WifiMemberDto member, String sn, String productCode, int period, int usePoint, String startDate, boolean autoCharge);
+
+    /** 자동충전 다음 회차 주문 (PAY_READY, 포인트 안 씀). 상품이 판매 중이 아니면 null */
+    WifiOrderDto newAutoOrder(WifiSubscriptionDto sub, String reason);
+
+    /** 빌링키 결제 승인 후: PAY_READY → PAID (transactionId null 이면 포인트 전액 → POINT_ONLY), 포인트 차감, 충전 */
+    void billingPaid(WifiOrderDto order, String transactionId);
+
+    /** PG 전액 취소 (자동충전 주문은 빌링 취소 API). 성공이면 "SUCCESS" */
+    String cancelPg(WifiOrderDto order, String reason);
 
     /** PayUp 결제 완료 콜백 처리 */
     String capturePayment(String transactionId, String orderNo, String amount);
@@ -65,6 +78,18 @@ public interface WifiService {
     void requestRefund(WifiMemberDto member, String orderNo, String reason);
 
     List<WifiPointLogDto> myPointLogs(WifiMemberDto member);
+
+    /** 쿠폰 등록 → 포인트 적립. 반환: 적립 포인트 */
+    int redeemCoupon(WifiMemberDto member, String code);
+
+    /** 쿠폰번호에 쓰는 글자 (헷갈리는 0 O 1 I L 제외) */
+    String COUPON_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+
+    /** 입력한 쿠폰번호 정리: 대시·공백 빼고 대문자. 형식이 아니면 null */
+    static String normalizeCoupon(String raw) {
+        String c = raw == null ? "" : raw.replaceAll("[^A-Za-z0-9]", "").toUpperCase();
+        return c.length() == 12 && c.chars().allMatch(ch -> COUPON_CHARS.indexOf(ch) >= 0) ? c : null;
+    }
 
     /** TUGE 개통/주문. 재시도 배치에서도 호출 */
     void fulfill(WifiOrderDto order);

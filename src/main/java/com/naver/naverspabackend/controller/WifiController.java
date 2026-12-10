@@ -5,6 +5,7 @@ import com.naver.naverspabackend.exception.WifiException;
 import com.naver.naverspabackend.response.ApiResult;
 import com.naver.naverspabackend.response.model.ResponseCode;
 import com.naver.naverspabackend.service.wifi.WifiAuthService;
+import com.naver.naverspabackend.service.wifi.WifiAutoCharge;
 import com.naver.naverspabackend.service.wifi.WifiPricing;
 import com.naver.naverspabackend.service.wifi.WifiService;
 import java.util.HashMap;
@@ -36,6 +37,7 @@ public class WifiController {
     private final WifiAuthService authService;
     private final WifiService wifiService;
     private final WifiPricing pricing;
+    private final WifiAutoCharge autoCharge;
 
     /* ---------- 인증 ---------- */
 
@@ -72,13 +74,20 @@ public class WifiController {
 
     @DeleteMapping("/me")
     public ApiResult<?> withdraw(HttpServletRequest req, HttpServletResponse res) {
-        authService.withdraw(authService.requireMember(req, res), res);
+        WifiMemberDto member = authService.requireMember(req, res);
+        autoCharge.cancelForMember(member.getId());
+        authService.withdraw(member, res);
         return ApiResult.succeed(null, null);
     }
 
     @GetMapping("/me/points")
     public ApiResult<?> points(HttpServletRequest req, HttpServletResponse res) {
         return ApiResult.succeed(wifiService.myPointLogs(authService.requireMember(req, res)), null);
+    }
+
+    @PostMapping("/me/coupon")
+    public ApiResult<?> coupon(@RequestBody Map<String, Object> body, HttpServletRequest req, HttpServletResponse res) {
+        return ApiResult.succeed(wifiService.redeemCoupon(authService.requireMember(req, res), str(body.get("code"))), null);
     }
 
     @GetMapping("/me/orders")
@@ -106,13 +115,28 @@ public class WifiController {
 
     @DeleteMapping("/me/devices/{sn}")
     public ApiResult<?> release(@PathVariable String sn, HttpServletRequest req, HttpServletResponse res) {
-        wifiService.releaseDevice(authService.requireMember(req, res), sn);
+        WifiMemberDto member = authService.requireMember(req, res);
+        autoCharge.cancelForDevice(sn.trim().toUpperCase(), member.getId());
+        wifiService.releaseDevice(member, sn);
         return ApiResult.succeed(null, null);
     }
 
     @GetMapping("/devices/{sn}")
     public ApiResult<?> device(@PathVariable String sn, HttpServletRequest req, HttpServletResponse res) {
         return ApiResult.succeed(wifiService.deviceDetail(authService.requireMember(req, res), sn), null);
+    }
+
+    /** 자동충전 상태 */
+    @GetMapping("/devices/{sn}/auto")
+    public ApiResult<?> autoStatus(@PathVariable String sn, HttpServletRequest req, HttpServletResponse res) {
+        return ApiResult.succeed(autoCharge.status(authService.requireMember(req, res), sn.trim().toUpperCase()), null);
+    }
+
+    /** 자동충전 끄기 (빌링키 삭제). 이미 결제된 대기 요금제는 그대로 */
+    @DeleteMapping("/devices/{sn}/auto")
+    public ApiResult<?> autoCancel(@PathVariable String sn, HttpServletRequest req, HttpServletResponse res) {
+        autoCharge.cancelByUser(authService.requireMember(req, res), sn.trim().toUpperCase());
+        return ApiResult.succeed(null, null);
     }
 
     @GetMapping("/devices/{sn}/settings")
@@ -200,7 +224,7 @@ public class WifiController {
         int period = body.get("period") == null ? 1 : (int) Double.parseDouble(body.get("period").toString());
         int usePoint = body.get("usePoint") == null ? 0 : (int) Double.parseDouble(body.get("usePoint").toString());
         return ApiResult.succeed(wifiService.createOrder(authService.requireMember(req, res), str(body.get("sn")),
-            str(body.get("productCode")), period, usePoint, str(body.get("startDate"))), null);
+            str(body.get("productCode")), period, usePoint, str(body.get("startDate")), Boolean.TRUE.equals(body.get("autoCharge"))), null);
     }
 
     @GetMapping("/orders/{orderNo}")

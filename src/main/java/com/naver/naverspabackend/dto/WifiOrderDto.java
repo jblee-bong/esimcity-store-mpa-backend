@@ -42,6 +42,10 @@ public class WifiOrderDto {
     private String planStartDt;     // 사용 시작 KST yyyy-MM-dd HH:mm
     private String planEndDt;       // 사용 종료 KST
     private Date expireNotifiedDt;  // 종료 하루 전 알림 보낸 시각
+    private Long subscriptionId;    // 자동충전 주문이면 구독 id
+    private String autoReason;      // FIRST/PERIOD/DATA/RECOVER
+    private Integer dataUsageMb;    // TUGE 누적 사용량(MB)
+    private Date autoNoticeDt;      // 자동결제 예정(D-3) 알림 보낸 시각
     private int retryCount;
     private String lastError;
     private Date registDt;

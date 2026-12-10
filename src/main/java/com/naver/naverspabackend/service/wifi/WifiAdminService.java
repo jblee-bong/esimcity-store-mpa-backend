@@ -38,6 +38,14 @@ public interface WifiAdminService {
     Map<String, Object> grantPoints(List<Map<String, Object>> rows, String memo, String adminId, boolean notify);
     void expirePoints();
 
+    /** 쿠폰 한 묶음 만들기. items = [{amount: 5000, count: 20}, {amount: 3000, count: 30}], expireDt = yyyy-MM-dd (이 날까지 등록 가능). 반환: 묶음번호 */
+    String createCoupons(List<Map<String, Object>> items, String expireDt, String memo, String adminId);
+    List<Map<String, Object>> couponBatches();
+    /** 묶음의 쿠폰 목록 (인쇄용 QR 이미지 data URL 포함) */
+    List<Map<String, Object>> couponList(String batchNo);
+    /** 묶음에서 아직 안 쓴 쿠폰 삭제. 반환: 지운 장수 */
+    int deleteUnusedCoupons(String batchNo);
+
     /* 주문 */
     Map<String, Object> orderList(Map<String, Object> param);
     void retryOrder(String orderNo);

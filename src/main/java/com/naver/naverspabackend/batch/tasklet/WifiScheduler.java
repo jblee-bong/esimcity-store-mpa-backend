@@ -3,6 +3,7 @@ package com.naver.naverspabackend.batch.tasklet;
 import com.naver.naverspabackend.dto.WifiOrderDto;
 import com.naver.naverspabackend.mybatis.mapper.WifiMapper;
 import com.naver.naverspabackend.service.wifi.WifiAdminService;
+import com.naver.naverspabackend.service.wifi.WifiAutoCharge;
 import com.naver.naverspabackend.service.wifi.WifiPlanChecker;
 import com.naver.naverspabackend.service.wifi.WifiService;
 import com.naver.naverspabackend.service.wifi.WifiSmsSender;
@@ -36,6 +37,8 @@ public class WifiScheduler {
     private RedisTemplate<String, Object> redisTemplate;
     @Autowired
     private WifiPlanChecker planChecker;
+    @Autowired
+    private WifiAutoCharge autoCharge;
 
     @Value("${wifi.balanceAlertUsd:100}")
     private double balanceAlertUsd;
@@ -85,6 +88,22 @@ public class WifiScheduler {
             planChecker.run(hour >= 10 && hour < 20);
         } catch (Exception e) {
             log.error("[WIFI] plan check error", e);
+        }
+        try {
+            autoCharge.runHourly(hour >= 10 && hour < 20); // 방금 갱신한 요금제 상태·사용량으로 자동충전 판단
+        } catch (Exception e) {
+            log.error("[WIFI] auto charge error", e);
+        }
+    }
+
+    /** 자동충전 결제 실패 재시도. 1분마다 확인 → 예약 시각(실패 후 10분)이 된 것만 결제 */
+    @Scheduled(cron = "30 * * * * *", zone = "Asia/Seoul")
+    public void retryAutoCharge() {
+        if (!tuge.isConfigured()) return;
+        try {
+            autoCharge.runRetry();
+        } catch (Exception e) {
+            log.error("[WIFI] auto charge retry error", e);
         }
     }
 

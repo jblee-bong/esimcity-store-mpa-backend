@@ -7,6 +7,7 @@ import com.naver.naverspabackend.dto.WifiProductDto;
 import com.naver.naverspabackend.exception.WifiException;
 import com.naver.naverspabackend.response.ApiResult;
 import com.naver.naverspabackend.service.wifi.WifiAdminService;
+import com.naver.naverspabackend.service.wifi.WifiAutoCharge;
 import com.naver.naverspabackend.service.wifi.WifiPlanChecker;
 import java.util.List;
 import java.util.Map;
@@ -26,6 +27,7 @@ public class WifiAdminController {
 
     private final WifiAdminService adminService;
     private final WifiPlanChecker wifiPlanChecker;
+    private final WifiAutoCharge autoCharge;
 
     /* ---------- 상품 ---------- */
 
@@ -135,6 +137,42 @@ public class WifiAdminController {
         List<Map<String, Object>> rows = (List<Map<String, Object>>) param.get("rows");
         if (rows == null || rows.isEmpty()) throw new WifiException("지급할 데이터가 없습니다.");
         return ApiResult.succeed(adminService.grantPoints(rows, (String) param.get("memo"), admin.getEmail(), Boolean.TRUE.equals(param.get("notify"))), null);
+    }
+
+    /* ---------- 자동충전 ---------- */
+
+    @PostMapping("/auto/list")
+    public ApiResult<?> autoList() {
+        return ApiResult.succeed(autoCharge.adminList(), null);
+    }
+
+    @PostMapping("/auto/cancel")
+    public ApiResult<?> autoCancel(@RequestBody Map<String, Object> param) {
+        autoCharge.cancelIfActive(Long.valueOf(String.valueOf(param.get("id"))), "ADMIN");
+        return ApiResult.succeed(null, null);
+    }
+
+    /* ---------- 쿠폰 ---------- */
+
+    @SuppressWarnings("unchecked")
+    @PostMapping("/coupon/create")
+    public ApiResult<?> createCoupons(@RequestBody Map<String, Object> param, @TokenUser UserDto admin) {
+        return ApiResult.succeed(adminService.createCoupons((List<Map<String, Object>>) param.get("items"), (String) param.get("expireDt"), (String) param.get("memo"), admin.getEmail()), null);
+    }
+
+    @PostMapping("/coupon/batches")
+    public ApiResult<?> couponBatches() {
+        return ApiResult.succeed(adminService.couponBatches(), null);
+    }
+
+    @PostMapping("/coupon/list")
+    public ApiResult<?> couponList(@RequestBody Map<String, Object> param) {
+        return ApiResult.succeed(adminService.couponList((String) param.get("batchNo")), null);
+    }
+
+    @PostMapping("/coupon/delete")
+    public ApiResult<?> deleteCoupons(@RequestBody Map<String, Object> param) {
+        return ApiResult.succeed(adminService.deleteUnusedCoupons((String) param.get("batchNo")), null);
     }
 
     /* ---------- 주문 ---------- */

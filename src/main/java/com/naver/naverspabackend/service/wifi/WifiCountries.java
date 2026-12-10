@@ -93,6 +93,13 @@ public final class WifiCountries {
         return list;
     }
 
+    /** 장비 현재 위치 이름: TUGE countryCode(ISO2/ISO3) 우선, 없으면 MCC 로. 못 찾으면 null */
+    public static String locationName(String mcc, String countryCode) {
+        List<Map<String, String>> l = of(null, alpha2(countryCode));
+        if (l.isEmpty() && mcc != null && !mcc.trim().isEmpty()) l = of(mcc.trim());
+        return l.isEmpty() ? null : l.get(0).get("name");
+    }
+
     /** 관리자 나라 선택용 전체 목록 [{iso, name}] */
     public static List<Map<String, String>> all() {
         List<Map<String, String>> list = new ArrayList<>();

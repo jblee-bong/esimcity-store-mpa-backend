@@ -137,4 +137,12 @@ class WifiCountriesTest {
         assertEquals("EU", best.getProductCode());
         assertEquals(Arrays.asList("GB"), best.getMissing());
     }
+
+    @Test
+    void locationName() {
+        assertEquals(WifiCountries.of("450").get(0).get("name"), WifiCountries.locationName("450", null)); // 코드 없으면 MCC
+        assertEquals(WifiCountries.of("440").get(0).get("name"), WifiCountries.locationName("450", "JP"));  // 코드 우선
+        assertEquals(WifiCountries.of("440").get(0).get("name"), WifiCountries.locationName(null, "JPN"));  // 3자리
+        assertEquals(null, WifiCountries.locationName("", ""));
+    }
 }

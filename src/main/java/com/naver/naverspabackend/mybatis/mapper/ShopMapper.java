@@ -98,6 +98,8 @@ public interface ShopMapper {
     int insertOrder(ShopOrderDto order);
 
     ShopOrderDto findOrderByNo(@Param("orderNo") String orderNo);
+    List<ShopOrderDto> reviewAskTargets();
+    int markReviewAsk(@Param("id") long id);
 
     List<ShopOrderDto> selectMemberOrders(@Param("memberId") long memberId);
 

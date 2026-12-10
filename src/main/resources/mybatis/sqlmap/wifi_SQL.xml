@@ -378,12 +378,20 @@
 
     <insert id="insertOrder" parameterType="com.naver.naverspabackend.dto.WifiOrderDto" useGeneratedKeys="true" keyProperty="id">
         insert into TB_WIFI_ORDER (order_no, member_id, device_sn, product_code, option_id, product_name, order_period, start_date,
-                                   total_krw, point_used, pay_krw, settlement_usd, usd_rate, cost_krw, payment_status, topup_status, regist_dt, modify_dt)
+                                   total_krw, point_used, pay_krw, settlement_usd, usd_rate, cost_krw, payment_status, topup_status, subscription_id, auto_reason, regist_dt, modify_dt)
         values (#{orderNo}, #{memberId}, #{deviceSn}, #{productCode}, #{optionId}, #{productName}, #{orderPeriod}, #{startDate},
-                #{totalKrw}, #{pointUsed}, #{payKrw}, #{settlementUsd}, #{usdRate}, #{costKrw}, #{paymentStatus}, 'READY', now(), now())
+                #{totalKrw}, #{pointUsed}, #{payKrw}, #{settlementUsd}, #{usdRate}, #{costKrw}, #{paymentStatus}, 'READY', #{subscriptionId}, #{autoReason}, now(), now())
     </insert>
 
     <!-- 요금제 확인 대상: 충전 완료, 결제 유지, TUGE 취소 안 함, 최근 120일, 이미 끝난 것 제외 -->
+    <!-- dev 가짜 충전(tugeFake) 주문: 장비 화면 요금제 목록에 TUGE 대신 보여줌 -->
+    <select id="fakeTugeOrders" resultType="com.naver.naverspabackend.dto.WifiOrderDto">
+        select * from TB_WIFI_ORDER
+         where device_sn = #{sn} and tuge_order_no like 'FAKE-%' and topup_status = 'DONE'
+           and payment_status in ('PAID', 'POINT_ONLY', 'PARTIAL_REFUNDED') and tuge_cancel_dt is null
+         order by id
+    </select>
+
     <select id="planCheckTargets" resultType="com.naver.naverspabackend.dto.WifiOrderDto">
         select * from TB_WIFI_ORDER
          where topup_status = 'DONE' and payment_status in ('PAID', 'POINT_ONLY', 'PARTIAL_REFUNDED')
@@ -394,7 +402,7 @@
     </select>
 
     <update id="updatePlan">
-        update TB_WIFI_ORDER set plan_status = #{status}, plan_start_dt = #{start}, plan_end_dt = #{end} where id = #{id}
+        update TB_WIFI_ORDER set plan_status = #{status}, plan_start_dt = #{start}, plan_end_dt = #{end}, data_usage_mb = #{usageMb} where id = #{id}
     </update>
 
     <update id="markExpireNotified">
@@ -509,6 +517,128 @@
     <select id="adminOrderCount" parameterType="map" resultType="int">
         select count(*) from TB_WIFI_ORDER o left join TB_WIFI_MEMBER m on m.id = o.member_id
         <include refid="orderWhere"/>
+    </select>
+
+    <!-- ===== 자동충전 ===== -->
+    <insert id="insertSubscription" parameterType="com.naver.naverspabackend.dto.WifiSubscriptionDto" useGeneratedKeys="true" keyProperty="id">
+        insert into TB_WIFI_SUBSCRIPTION (member_id, device_sn, product_code, order_period, status, first_order_id, regist_dt)
+        values (#{memberId}, #{deviceSn}, #{productCode}, #{orderPeriod}, 'READY', #{firstOrderId}, now())
+    </insert>
+
+    <update id="setOrderSubscription">
+        update TB_WIFI_ORDER set subscription_id = #{subscriptionId} where id = #{orderId}
+    </update>
+
+    <select id="findSubscription" resultType="com.naver.naverspabackend.dto.WifiSubscriptionDto">
+        select * from TB_WIFI_SUBSCRIPTION where id = #{id}
+    </select>
+
+    <select id="findSubscriptionByReadyTid" resultType="com.naver.naverspabackend.dto.WifiSubscriptionDto">
+        select * from TB_WIFI_SUBSCRIPTION where ready_tid = #{readyTid}
+    </select>
+
+    <select id="findSubscriptionByFirstOrder" resultType="com.naver.naverspabackend.dto.WifiSubscriptionDto">
+        select * from TB_WIFI_SUBSCRIPTION where first_order_id = #{orderId}
+    </select>
+
+    <select id="activeSubscriptionOfDevice" resultType="com.naver.naverspabackend.dto.WifiSubscriptionDto">
+        select s.*, (select o.product_name from TB_WIFI_ORDER o where o.id = coalesce(s.last_order_id, s.first_order_id)) as product_name
+          from TB_WIFI_SUBSCRIPTION s where s.device_sn = #{sn} and s.status = 'ACTIVE' order by s.id desc limit 1
+    </select>
+
+    <update id="setSubscriptionReadyTid">
+        update TB_WIFI_SUBSCRIPTION set ready_tid = #{readyTid} where id = #{id} and status = 'READY'
+    </update>
+
+    <!-- READY → ACTIVE 한 번만 (중복 콜백 방지) -->
+    <update id="activateSubscription">
+        update TB_WIFI_SUBSCRIPTION set status = 'ACTIVE', bill_key = #{billKey}, card_name = #{cardName}, bill_order_no = #{billOrderNo},
+               last_order_id = first_order_id, active_dt = now()
+         where id = #{id} and status = 'READY'
+    </update>
+
+    <update id="subscriptionPaid">
+        update TB_WIFI_SUBSCRIPTION set last_order_id = #{orderId}, fail_count = 0, next_retry_dt = null, retry_reason = null where id = #{id}
+    </update>
+
+    <update id="subscriptionPayFailed">
+        update TB_WIFI_SUBSCRIPTION set fail_count = fail_count + 1, next_retry_dt = date_add(now(), interval 10 minute), retry_reason = #{reason}
+         where id = #{id} and status = 'ACTIVE'
+    </update>
+
+    <update id="cancelSubscription">
+        update TB_WIFI_SUBSCRIPTION set status = 'CANCELED', cancel_reason = #{reason}, cancel_dt = now(), next_retry_dt = null
+         where id = #{id} and status != 'CANCELED'
+    </update>
+
+    <!-- 매시간 판단 대상 (재시도 중인 것은 10분 작업이 맡음) -->
+    <select id="activeSubscriptions" resultType="com.naver.naverspabackend.dto.WifiSubscriptionDto">
+        select * from TB_WIFI_SUBSCRIPTION where status = 'ACTIVE' and next_retry_dt is null order by id
+    </select>
+
+    <select id="activeSubscriptionsOfMember" resultType="com.naver.naverspabackend.dto.WifiSubscriptionDto">
+        select * from TB_WIFI_SUBSCRIPTION where member_id = #{memberId} and status = 'ACTIVE'
+    </select>
+
+    <select id="retrySubscriptions" resultType="com.naver.naverspabackend.dto.WifiSubscriptionDto">
+        select * from TB_WIFI_SUBSCRIPTION where status = 'ACTIVE' and next_retry_dt &lt;= now() order by id
+    </select>
+
+    <select id="autoChargeDeviceSns" resultType="string">
+        select device_sn from TB_WIFI_SUBSCRIPTION where status = 'ACTIVE'
+    </select>
+
+    <select id="adminSubscriptionList" resultType="com.naver.naverspabackend.dto.WifiSubscriptionDto">
+        select s.id, s.member_id, s.device_sn, s.product_code, s.order_period, s.status, s.card_name, s.fail_count, s.next_retry_dt,
+               s.cancel_reason, s.regist_dt, s.active_dt, s.cancel_dt, s.last_order_id, m.tel as member_tel,
+               (select o.product_name from TB_WIFI_ORDER o where o.id = s.first_order_id) as product_name,
+               (select count(*) from TB_WIFI_ORDER o where o.subscription_id = s.id and o.payment_status != 'PAY_FAILED') as order_count
+          from TB_WIFI_SUBSCRIPTION s left join TB_WIFI_MEMBER m on m.id = s.member_id
+         order by s.id desc limit 500
+    </select>
+
+    <update id="markAutoNotice">
+        update TB_WIFI_ORDER set auto_notice_dt = now() where id = #{orderId} and auto_notice_dt is null
+    </update>
+
+    <!-- ===== 쿠폰 ===== -->
+    <insert id="insertCoupons">
+        insert into TB_WIFI_COUPON (code, batch_no, amount, expire_dt, memo, admin_id, regist_dt) values
+        <foreach collection="list" item="c" separator=",">
+            (#{c.code}, #{c.batchNo}, #{c.amount}, #{c.expireDt}, #{c.memo}, #{c.adminId}, now())
+        </foreach>
+    </insert>
+
+    <select id="findCoupon" resultType="map">
+        select id, code, amount, expire_dt as expireDt, member_id as memberId, memo
+          from TB_WIFI_COUPON where code = #{code}
+    </select>
+
+    <!-- 아직 안 쓴 + 기한 안 지난 쿠폰만. 0 rows = 이미 사용(동시 등록 포함)/기한 지남 -->
+    <update id="useCoupon">
+        update TB_WIFI_COUPON set member_id = #{memberId}, used_dt = now()
+         where id = #{id} and member_id is null and expire_dt &gt;= curdate()
+    </update>
+
+    <select id="couponBatches" resultType="map">
+        select batch_no as batchNo, max(memo) as memo, max(expire_dt) as expireDt, sum(amount * n) as totalPoint,
+               group_concat(concat(format(amount, 0), 'P×', n) order by amount desc separator ', ') as summary,
+               sum(n) as total, sum(used) as used, min(registDt) as registDt
+          from (select batch_no, amount, max(memo) as memo, max(expire_dt) as expire_dt, count(*) as n,
+                       count(member_id) as used, min(regist_dt) as registDt, min(id) as firstId
+                  from TB_WIFI_COUPON group by batch_no, amount) g
+         group by batch_no order by min(firstId) desc
+    </select>
+
+    <!-- 이미 등록된 쿠폰은 포인트 내역과 맞추려고 남김 -->
+    <delete id="deleteUnusedCoupons">
+        delete from TB_WIFI_COUPON where batch_no = #{batchNo} and member_id is null
+    </delete>
+
+    <select id="couponList" resultType="map">
+        select c.code, c.amount, c.expire_dt as expireDt, c.memo, c.used_dt as usedDt, m.tel
+          from TB_WIFI_COUPON c left join TB_WIFI_MEMBER m on m.id = c.member_id
+         where c.batch_no = #{batchNo} order by c.amount desc, c.id
     </select>
 
 </mapper>

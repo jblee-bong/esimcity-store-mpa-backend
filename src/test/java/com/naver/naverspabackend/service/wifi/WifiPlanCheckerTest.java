@@ -75,4 +75,13 @@ class WifiPlanCheckerTest {
         assertEquals("GONE", o.getPlanStatus());
         assertFalse(WifiPlanChecker.endsTomorrow(o, today));
     }
+
+    @Test
+    void TUGE_사용량은_단위가_붙어옴() {
+        assertEquals(Integer.valueOf(0), WifiPlanChecker.toMb("0MB"));
+        assertEquals(Integer.valueOf(1536), WifiPlanChecker.toMb("1.5GB"));
+        assertEquals(Integer.valueOf(300), WifiPlanChecker.toMb(300));
+        assertEquals(Integer.valueOf(1), WifiPlanChecker.toMb("1024KB"));
+        assertNull(WifiPlanChecker.toMb("unlimited"));
+    }
 }

@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>자동충전 카드 등록 - 포켓와이파이</title>
+  <script src="https://pg-web.nicepay.co.kr/v3/common/js/nicepay-pgweb.js"></script>
+  <style>
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; background: #f5f6f8; color: #1a1d21; }
+    .wrap { max-width: 480px; margin: 0 auto; padding: 32px 16px; }
+    .card { background: #fff; border-radius: 16px; padding: 24px 20px; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+    h1 { font-size: 20px; margin: 0 0 20px; }
+    .row { display: flex; justify-content: space-between; padding: 8px 0; font-size: 15px; }
+    .row span:first-child { color: #6b7280; }
+    .total { border-top: 1px solid #eef0f3; margin-top: 8px; padding-top: 16px; font-weight: 700; font-size: 17px; }
+    .total span:last-child { color: #2563eb; }
+    ul { margin: 16px 0 0; padding-left: 18px; font-size: 13px; color: #4b5563; line-height: 1.6; }
+    button { width: 100%; margin-top: 24px; height: 52px; border: 0; border-radius: 12px; background: #2563eb; color: #fff; font-size: 16px; font-weight: 700; }
+    button:disabled { background: #9ca3af; }
+    .back { display: block; text-align: center; margin-top: 16px; color: #6b7280; font-size: 14px; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>자동충전 카드 등록</h1>
+    <div class="row"><span>요금제</span><span th:text="${itemName}"></span></div>
+    <div class="row" th:if="${pointUsed > 0}"><span>포인트 사용</span><span th:text="'-' + ${#numbers.formatInteger(pointUsed, 1, 'COMMA')} + 'P'"></span></div>
+    <div class="row total"><span>지금 결제</span><span th:text="${#numbers.formatInteger(amount, 1, 'COMMA')} + '원'"></span></div>
+    <ul>
+      <li>카드를 등록하면 지금 요금제를 결제·충전하고, 다음부터는 <b>요금제가 끝나기 하루 전</b> 또는 <b>데이터를 거의 다 썼을 때</b> 같은 요금제를 이 카드로 자동결제해요.</li>
+      <li>금액은 결제할 때의 판매가예요. 기간이 끝나기 3일 전에 알림톡으로 미리 알려드려요.</li>
+      <li>결제가 실패하면 10분마다 1시간 동안 다시 시도하고, 그래도 안 되면 자동충전이 꺼져요.</li>
+      <li>장비 화면에서 언제든 끌 수 있어요. 시작 전 요금제는 전액 환불, <b>사용을 시작한 요금제는 환불되지 않아요.</b></li>
+      <li>카드번호는 이심시티에 저장되지 않아요 (결제사 PayUp·NICE 보관).</li>
+    </ul>
+    <button id="regBtn" type="button" onclick="register()">동의하고 카드 등록하기</button>
+  </div>
+  <a class="back" href="javascript:history.back()">돌아가기</a>
+</div>
+<form id="payForm" name="payForm" method="post" th:action="${ReturnURL}">
+  <input type="hidden" name="MID" th:value="${MID}">
+  <input type="hidden" name="Moid" th:value="${Moid}">
+  <input type="hidden" name="GoodsName" th:value="${GoodsName}">
+  <input type="hidden" name="Amt" th:value="${Amt}">
+  <input type="hidden" name="EdiDate" th:value="${EdiDate}">
+  <input type="hidden" name="SignData" th:value="${SignData}">
+  <input type="hidden" name="PayMethod" th:value="${PayMethod}">
+  <input type="hidden" name="BillAuthYN" th:value="${BillAuthYN}">
+  <input type="hidden" name="ReturnURL" th:value="${ReturnURL}">
+</form>
+<script>
+  function resetBtn() {
+    var b = document.getElementById("regBtn");
+    b.disabled = false;
+    b.textContent = "동의하고 카드 등록하기";
+  }
+  function register() {
+    var b = document.getElementById("regBtn");
+    b.disabled = true;
+    b.textContent = "카드 등록 창 여는 중...";
+    try {
+      goPay(document.getElementById("payForm")); // 모바일: 창으로 이동 후 ReturnURL 로 / PC: 팝업 후 아래 콜백
+    } catch (e) {
+      alert("카드 등록 창을 열지 못했어요.\n" + e.message);
+      resetBtn();
+    }
+  }
+  // PC 인증 완료 시 NICE 스크립트가 부름 (이름 변경 금지)
+  function nicepaySubmit() { document.getElementById("payForm").submit(); }
+  // PC 창 닫기 (이름 변경 금지)
+  function nicepayClose() { resetBtn(); }
+</script>
+</body>
+</html>

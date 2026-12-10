@@ -57,6 +57,8 @@
         SELECT cp.code, l.name, l.image_url AS imageUrl, cp.category_id AS categoryId,
                (SELECT ROUND(AVG(rv.rating), 1) FROM TB_SHOP_REVIEW rv WHERE rv.product_code = cp.code AND rv.visible_yn = 'Y') AS ratingAvg,
                (SELECT COUNT(*) FROM TB_SHOP_REVIEW rv WHERE rv.product_code = cp.code AND rv.visible_yn = 'Y') AS reviewCount,
+               (SELECT ROUND(AVG(x.rating), 1) FROM TB_SHOP_REVIEW_EXT x WHERE x.product_code = cp.code AND x.visible_yn = 'Y') AS extAvg,
+               (SELECT COUNT(*) FROM TB_SHOP_REVIEW_EXT x WHERE x.product_code = cp.code AND x.visible_yn = 'Y') AS extCount,
                (SELECT GROUP_CONCAT(s.plan_type ORDER BY s.plan_type) FROM TB_ESIM_SPEC s WHERE s.seller_code = cp.code) AS planTypes,
                (SELECT MAX(s.title) FROM TB_ESIM_SPEC s WHERE s.seller_code = cp.code) AS title
         <include refid="listingFrom"/>
@@ -320,6 +322,20 @@
                 #{esimType}, #{esimProductId}, #{days}, #{totalKrw}, #{shipKrw}, #{pointUsed}, #{payKrw}, #{earnPoint}, #{email}, #{tel},
                 #{shipName}, #{shipTel}, #{shipZip}, #{shipAddr1}, #{shipAddr2}, #{shipMemo}, #{shipStatus}, #{paymentStatus}, 'READY', #{source})
     </insert>
+    <!-- 리뷰 요청: 구매 7~14일, 리뷰 없음, 환불 아님 (장비가 아직 안 왔으면 다음 날 다시 봄) -->
+    <select id="reviewAskTargets" resultType="com.naver.naverspabackend.dto.ShopOrderDto">
+        SELECT * FROM TB_SHOP_ORDER so
+         WHERE so.payment_status IN ('PAID', 'POINT_ONLY', 'PARTIAL_REFUNDED')
+           AND (so.refund_status IS NULL OR so.refund_status = 'REJECTED')
+           AND so.review_ask_dt IS NULL AND so.tel IS NOT NULL
+           AND COALESCE(so.paid_dt, so.regist_dt) &lt;= DATE_SUB(NOW(), INTERVAL 7 DAY)
+           AND COALESCE(so.paid_dt, so.regist_dt) &gt; DATE_SUB(NOW(), INTERVAL 14 DAY)
+           AND NOT EXISTS (SELECT 1 FROM TB_SHOP_REVIEW rv WHERE rv.shop_order_id = so.id)
+         ORDER BY so.id
+    </select>
+    <update id="markReviewAsk">
+        UPDATE TB_SHOP_ORDER SET review_ask_dt = NOW() WHERE id = #{id} AND review_ask_dt IS NULL
+    </update>
     <select id="findOrderByNo" resultType="com.naver.naverspabackend.dto.ShopOrderDto">
         SELECT * FROM TB_SHOP_ORDER WHERE order_no = #{orderNo}
     </select>
@@ -461,6 +477,8 @@
         SELECT cp.code, l.name, l.image_url AS imageUrl, l.summary, cp.stock, cp.ship_krw AS shippingFee,
                (SELECT ROUND(AVG(rv.rating), 1) FROM TB_SHOP_REVIEW rv WHERE rv.product_code = cp.code AND rv.visible_yn = 'Y') AS ratingAvg,
                (SELECT COUNT(*) FROM TB_SHOP_REVIEW rv WHERE rv.product_code = cp.code AND rv.visible_yn = 'Y') AS reviewCount,
+               (SELECT ROUND(AVG(x.rating), 1) FROM TB_SHOP_REVIEW_EXT x WHERE x.product_code = cp.code AND x.visible_yn = 'Y') AS extAvg,
+               (SELECT COUNT(*) FROM TB_SHOP_REVIEW_EXT x WHERE x.product_code = cp.code AND x.visible_yn = 'Y') AS extCount,
                MIN(ls.price) AS minPrice, MIN(ls.price / IFNULL(sk.unit_count, 1)) AS minUnitPrice
         <include refid="deviceFrom"/>
         JOIN TB_CHANNEL_LISTING_SKU ls ON ls.listing_id = l.id AND ls.usable = 1 AND ls.price IS NOT NULL

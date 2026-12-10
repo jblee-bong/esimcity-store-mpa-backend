@@ -172,6 +172,11 @@ payup:
   comfirmURI: /api/v1/payment
   cancelURI: /api/v1/cancel
   apiKey: 47d91df9012f4213b7d8acfb85e8e70a
+  # 자동결제(NICE 빌링, 규격서 PU-DM-10-0114) - 일반결제와 서버·키가 다름
+  billing:
+    baseUrl: https://api.testpayup.co.kr #testURL
+    merchantId: nice_test
+    apiCertKey: adaefeea8a4c47338b2ce70cae7d4c8a
 
 # 검색광고 자동입찰
 # 파워링크/쇼핑 모두 추정입찰(average-position-bid) ±bidStep
@@ -195,6 +200,7 @@ naver-search-ad:
 shop:
   orderEnabled: true       # true = 실제 결제 받음. 자사몰 스토어(TB_STORE platform=shop) 넣고 소액 테스트할 때 켜기
   appUrl: http://localhost:3001/shop   # 결제 후 주문 확인 화면으로 돌아갈 주소. 개발: http://localhost:3001/shop
+  reviewAskEnabled: false   # 리뷰 요청 알림톡(구매 7일 뒤, 매일 11시). SH_REVIEW_ASK 카카오 승인 뒤 true
 # 글로벌 포켓 WiFi (TUGE T8) 충전 - 비밀값(jwtKey, api.tugeDevice.*)은 프로필별 yml 에 넣을 것
 wifi:
   smsStoreId: 9999           # OTP/알림 SMS 발신에 쓸 STORE id (TB_STORE)
@@ -204,9 +210,10 @@ wifi:
   adminTel: 01097716110      # 관리자 알림 번호 (쉼표 구분)
   jwtKey: e903b7f65661ea6f7b8ea51f20b3e595cf9a7e9a78a983cda5078bf2530a741a  # 회원 로그인 서명키. 바꾸면 전원 로그아웃
   cookieSecure: true     # 로컬 http 개발 시 false
-  publicUrl: https://www.esimcity.co.kr/api   # 브라우저 기준 백엔드 주소 (결제 페이지). 개발: http://내PC_IP:5173/api
-  appUrl: https://www.esimcity.co.kr/wifi     # React 앱 주소 (pm2). 결제 후 결과화면·QR 에 사용. 개발: http://내PC_IP:5173/wifi
+  publicUrl: http://localhost:5173/api   # 원래 https://www.esimcity.co.kr/api
+  appUrl: http://localhost:5173/wifi     # 원래 https://www.esimcity.co.kr/wifi
   pointValidDays: 365
+  tugeFake: true         # dev 테스트: TUGE 에 실제 주문 안 하고 충전 완료로 DB 만 (요금제 상태는 /external/wifi/dev/plan). 실제 TUGE 시험 땐 false
   balanceAlertUsd: 0     # 채널(BASIC) 잔액이 이 USD 미만이면 관리자 문자(6시간에 1번). 0 = 알림 끔. 잔액 충전 후 100 으로 되돌리기
   balanceAccountType: BASIC
   payupSdkUrl: https://standard.payup.co.kr/assets/js/payup_standard-1.0.js

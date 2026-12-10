@@ -6,6 +6,7 @@ import com.naver.naverspabackend.dto.WifiMemberDto;
 import com.naver.naverspabackend.dto.WifiOrderDto;
 import com.naver.naverspabackend.dto.WifiPointLogDto;
 import com.naver.naverspabackend.dto.WifiProductDto;
+import com.naver.naverspabackend.dto.WifiSubscriptionDto;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -33,6 +34,34 @@ public interface WifiMapper {
 
     int insertPointLog(WifiPointLogDto dto);
     List<WifiPointLogDto> pointLogList(Long memberId);
+
+    // 자동충전
+    int insertSubscription(WifiSubscriptionDto dto);
+    int setOrderSubscription(@Param("orderId") Long orderId, @Param("subscriptionId") Long subscriptionId);
+    WifiSubscriptionDto findSubscription(Long id);
+    WifiSubscriptionDto findSubscriptionByReadyTid(String readyTid);
+    WifiSubscriptionDto findSubscriptionByFirstOrder(Long orderId);
+    WifiSubscriptionDto activeSubscriptionOfDevice(String sn);
+    int setSubscriptionReadyTid(@Param("id") Long id, @Param("readyTid") String readyTid);
+    int activateSubscription(@Param("id") Long id, @Param("billKey") String billKey, @Param("cardName") String cardName, @Param("billOrderNo") String billOrderNo);
+    int subscriptionPaid(@Param("id") Long id, @Param("orderId") Long orderId);
+    int subscriptionPayFailed(@Param("id") Long id, @Param("reason") String reason);
+    int cancelSubscription(@Param("id") Long id, @Param("reason") String reason);
+    List<WifiSubscriptionDto> activeSubscriptions();
+    List<WifiOrderDto> fakeTugeOrders(String sn);
+    List<WifiSubscriptionDto> activeSubscriptionsOfMember(Long memberId);
+    List<WifiSubscriptionDto> retrySubscriptions();
+    List<String> autoChargeDeviceSns();
+    List<WifiSubscriptionDto> adminSubscriptionList();
+    int markAutoNotice(Long orderId);
+
+    // 쿠폰
+    int insertCoupons(@Param("list") List<Map<String, Object>> list);
+    Map<String, Object> findCoupon(String code);
+    int useCoupon(@Param("id") Long id, @Param("memberId") Long memberId);
+    List<Map<String, Object>> couponBatches();
+    List<Map<String, Object>> couponList(String batchNo);
+    int deleteUnusedCoupons(String batchNo);
 
     /* ---------- 장비 ---------- */
     WifiDeviceDto findDevice(String sn);
@@ -91,7 +120,7 @@ public interface WifiMapper {
 
     List<WifiOrderDto> planCheckTargets();
 
-    int updatePlan(@Param("id") Long id, @Param("status") String status, @Param("start") String start, @Param("end") String end);
+    int updatePlan(@Param("id") Long id, @Param("status") String status, @Param("start") String start, @Param("end") String end, @Param("usageMb") Integer usageMb);
 
     int markExpireNotified(@Param("id") Long id);
 

@@ -7,13 +7,16 @@ import com.naver.naverspabackend.dto.WifiMemberDto;
 import com.naver.naverspabackend.dto.WifiOrderDto;
 import com.naver.naverspabackend.dto.WifiPointLogDto;
 import com.naver.naverspabackend.dto.WifiProductDto;
+import com.naver.naverspabackend.dto.WifiSubscriptionDto;
 import com.naver.naverspabackend.exception.WifiException;
 import com.naver.naverspabackend.mybatis.mapper.WifiMapper;
 import com.naver.naverspabackend.response.model.ResponseCode;
+import com.naver.naverspabackend.service.payup.PayUpBilling;
 import com.naver.naverspabackend.service.payup.PayUpService;
 import com.naver.naverspabackend.service.wifi.WifiAuthService;
 import com.naver.naverspabackend.service.wifi.WifiCountries;
 import com.naver.naverspabackend.service.wifi.WifiPricing;
+import com.naver.naverspabackend.service.wifi.WifiAutoCharge;
 import com.naver.naverspabackend.service.wifi.WifiService;
 import com.naver.naverspabackend.service.wifi.WifiSmsSender;
 import static com.naver.naverspabackend.service.wifi.WifiSmsSender.params;
@@ -28,6 +31,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Calendar;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.Date;
@@ -45,6 +49,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Slf4j
 @Service
@@ -67,6 +72,8 @@ public class WifiServiceImpl implements WifiService {
     @Autowired
     private PayUpService payUpService;
     @Autowired
+    private PayUpBilling billing;
+    @Autowired
     private WifiSmsSender smsSender;
     @Autowired
     private WifiAuthService authService;
@@ -75,6 +82,11 @@ public class WifiServiceImpl implements WifiService {
 
     @Value("${wifi.payupSdkUrl:https://standard.payup.co.kr/assets/js/payup_standard-1.0.js}")
     private String payupSdkUrl;
+    /** dev 전용: true 면 TUGE 주문 없이 충전 완료 처리 (운영에서 켜면 안 됨) */
+    @Value("${wifi.tugeFake:false}")
+    private boolean tugeFake;
+    public static final String FAKE_TUGE_PREFIX = "FAKE-";
+
     @Value("${wifi.publicUrl:https://www.esimcity.co.kr/api}")
     private String publicUrl;
     /** 로그인 없이 보는 요금표(/plans)의 기준 기종 */
@@ -172,6 +184,7 @@ public class WifiServiceImpl implements WifiService {
             status.put("networkSpeed", d.get("networkSpeed"));
             status.put("mcc", d.get("mcc"));
             status.put("countryCode", d.get("countryCode"));
+            status.put("countryName", WifiCountries.locationName(str(d.get("mcc")), str(d.get("countryCode"))));
             status.put("lastLogin", TugeDeviceUtil.utcToKst(d.get("lastloginTime")));
             status.put("todayUsageMb", d.get("dataUsage"));   // 당일 사용량, 5분마다 갱신 (TUGE 답변: 요금제 목록 dataUsage 보다 정확)
             status.put("dataTotalMb", d.get("dataTotal"));
@@ -209,6 +222,26 @@ public class WifiServiceImpl implements WifiService {
                 plan.put("dataTotal", p.get("dataTotal"));
                 plan.put("dataUsage", p.get("dataUsage"));
                 plans.add(plan);
+            }
+        }
+        if (tugeFake) { // dev: 가짜 충전 주문을 TUGE 주문처럼 (상태·사용량은 /external/wifi/dev/plan 으로 바꾼 값)
+            for (WifiOrderDto f : wifiMapper.fakeTugeOrders(sn)) {
+                WifiProductDto prod = wifiMapper.findProduct(f.getProductCode());
+                Map<String, Object> plan = new LinkedHashMap<>();
+                plan.put("orderNo", f.getTugeOrderNo());
+                plan.put("name", prod != null && StringUtils.isNotBlank(prod.getDisplayName()) ? prod.getDisplayName() : f.getProductName());
+                plan.put("productType", prod == null ? null : prod.getProductType());
+                plan.put("dailyHighSpeedMb", prod == null ? null : prod.getDailyHighSpeedMb());
+                plan.put("status", StringUtils.defaultIfBlank(f.getPlanStatus(), "NOTACTIVE"));
+                plan.put("dateFixed", prod == null || prod.isDateStart());
+                plan.put("start", f.getPlanStartDt());
+                plan.put("end", f.getPlanEndDt());
+                plan.put("dataTotal", prod == null || "DAILY".equals(prod.getProductType()) ? "unlimited" : prod.getDataTotal() + prod.getDataUnit()); // TUGE 처럼: 데일리만 unlimited
+                plan.put("dataUsage", (f.getDataUsageMb() == null ? 0 : f.getDataUsageMb()) + "MB");
+                plans.add(plan);
+                if (prod != null && "DAILY".equals(prod.getProductType()) && "INUSE".equals(f.getPlanStatus())) {
+                    status.put("todayUsageMb", f.getDataUsageMb() == null ? 0 : f.getDataUsageMb()); // 데일리 게이지는 장비의 오늘 사용량을 씀
+                }
             }
         }
         result.put("plans", plans);
@@ -303,10 +336,16 @@ public class WifiServiceImpl implements WifiService {
     /* ===================== 주문 / 결제 ===================== */
 
     @Override
-    public Map<String, Object> createOrder(WifiMemberDto member, String sn, String productCode, int period, int usePoint, String startDate) {
+    public Map<String, Object> createOrder(WifiMemberDto member, String sn, String productCode, int period, int usePoint, String startDate, boolean autoCharge) {
         WifiDeviceDto device = ownDevice(member, sn);
         WifiProductDto product = productCode == null ? null : wifiMapper.findProduct(productCode);
         if (product == null || !isSellable(product, device.getDeviceType())) throw new WifiException("판매 중인 상품이 아닙니다.");
+        if (autoCharge) {
+            if (!billing.isConfigured()) throw new WifiException("지금은 자동충전을 쓸 수 없어요. 일반 결제로 진행해주세요.");
+            String block = WifiAutoCharge.blockReason(product, period);
+            if (block != null) throw new WifiException(block);
+            if (wifiMapper.activeSubscriptionOfDevice(device.getSn()) != null) throw new WifiException("이 장비는 이미 자동충전 중이에요. 장비 화면에서 끈 뒤 다시 켜주세요.");
+        }
 
         // 기간: 선택 가능 상품은 [최소, 최대] 범위, 나머지는 1 고정. 금액은 서버가 나라 가격정책으로 계산
         if (product.isPeriodSelectable()) {
@@ -316,24 +355,58 @@ public class WifiServiceImpl implements WifiService {
         } else {
             period = 1;
         }
-        Integer price = pricing.price(product, period);
-        if (price == null || price <= 0) throw new WifiException("판매 중인 상품이 아닙니다.");
         String start = product.isDateStart() ? checkStartDate(product, startDate) : null;
-        int total = price;
-        int point = Math.max(0, Math.min(usePoint, Math.min(member.getPointBalance(), total)));
+        WifiOrderDto order = prepareOrder(member.getId(), device.getSn(), product, period, start);
+        if (order == null) throw new WifiException("판매 중인 상품이 아닙니다.");
+        int point = Math.max(0, Math.min(usePoint, Math.min(member.getPointBalance(), order.getTotalKrw())));
+        order.setPointUsed(point);
+        order.setPayKrw(order.getTotalKrw() - point);
+        // 자동충전은 포인트로 전액이어도 카드 등록이 끝난 뒤에 포인트 차감·충전 (등록을 그만두면 아무것도 안 나감)
+        order.setPaymentStatus(order.getPayKrw() == 0 && !autoCharge ? "POINT_ONLY" : "PAY_READY");
+        order.setAutoReason(autoCharge ? "FIRST" : null);
+        wifiMapper.insertOrder(order);
 
+        Map<String, Object> r = new HashMap<>();
+        r.put("orderNo", order.getOrderNo());
+        if (autoCharge) {
+            WifiSubscriptionDto sub = new WifiSubscriptionDto();
+            sub.setMemberId(member.getId());
+            sub.setDeviceSn(device.getSn());
+            sub.setProductCode(product.getProductCode());
+            sub.setOrderPeriod(period);
+            sub.setFirstOrderId(order.getId());
+            wifiMapper.insertSubscription(sub);
+            wifiMapper.setOrderSubscription(order.getId(), sub.getId());
+            order.setSubscriptionId(sub.getId());
+        }
+        if ("POINT_ONLY".equals(order.getPaymentStatus())) {
+            if (!deductPoint(order)) {
+                wifiMapper.changePaymentStatus(order.getId(), "POINT_ONLY", "PAY_FAILED", null);
+                throw new WifiException("포인트 잔액이 부족합니다.");
+            }
+            fulfill(order);
+        }
+        boolean payRequired = autoCharge || order.getPayKrw() > 0; // 자동충전은 포인트로 전액이어도 카드는 등록해야 함
+        r.put("payRequired", payRequired);
+        if (payRequired) r.put("payUrl", publicUrl + (autoCharge ? "/external/wifi/billing?orderNo=" : "/external/wifi/pay?orderNo=") + order.getOrderNo());
+        return r;
+    }
+
+    /** 금액·원가까지 채운 주문 (저장 전, 포인트 0). 가격이 없으면 null */
+    private WifiOrderDto prepareOrder(Long memberId, String sn, WifiProductDto product, int period, String start) {
+        Integer price = pricing.price(product, period);
+        if (price == null || price <= 0) return null;
         WifiOrderDto order = new WifiOrderDto();
         order.setOrderNo(newOrderNo());
-        order.setMemberId(member.getId());
-        order.setDeviceSn(device.getSn());
+        order.setMemberId(memberId);
+        order.setDeviceSn(sn);
         order.setProductCode(product.getProductCode());
         order.setProductName(productLabel(product, period));
         order.setOrderPeriod(period);
         order.setStartDate(start);
         if (start != null) order.setProductName(order.getProductName() + " (" + start.substring(5).replace('-', '/') + "부터)");
-        order.setTotalKrw(total);
-        order.setPointUsed(point);
-        order.setPayKrw(total - point);
+        order.setTotalKrw(price);
+        order.setPayKrw(price);
         order.setSettlementUsd(product.getSettlementUsd() == null ? null
             : product.getSettlementUsd().multiply(BigDecimal.valueOf(period)));
         if (order.getSettlementUsd() != null) { // 순익 계산용: 주문 시점 환율로 원가 고정
@@ -341,30 +414,30 @@ public class WifiServiceImpl implements WifiService {
             order.setUsdRate(rate);
             order.setCostKrw(order.getSettlementUsd().multiply(rate).setScale(0, RoundingMode.HALF_UP).intValue());
         }
-        order.setPaymentStatus(order.getPayKrw() == 0 ? "POINT_ONLY" : "PAY_READY");
         order.setTopupStatus("READY");
-        wifiMapper.insertOrder(order);
+        return order;
+    }
 
-        Map<String, Object> r = new HashMap<>();
-        r.put("orderNo", order.getOrderNo());
-        if (order.getPayKrw() == 0) {
-            if (!deductPoint(order)) {
-                wifiMapper.changePaymentStatus(order.getId(), "POINT_ONLY", "PAY_FAILED", null);
-                throw new WifiException("포인트 잔액이 부족합니다.");
-            }
-            fulfill(order);
-            r.put("payRequired", false);
-        } else {
-            r.put("payRequired", true);
-            r.put("payUrl", publicUrl + "/external/wifi/pay?orderNo=" + order.getOrderNo());
-        }
-        return r;
+    @Override
+    public WifiOrderDto newAutoOrder(WifiSubscriptionDto sub, String reason) {
+        WifiProductDto product = wifiMapper.findProduct(sub.getProductCode());
+        WifiDeviceDto device = wifiMapper.findDevice(sub.getDeviceSn());
+        if (product == null || device == null || !isSellable(product, device.getDeviceType())) return null;
+        WifiOrderDto order = prepareOrder(sub.getMemberId(), sub.getDeviceSn(), product, sub.getOrderPeriod(), null);
+        if (order == null) return null;
+        order.setProductName(StringUtils.abbreviate("[자동충전] " + order.getProductName(), 200));
+        order.setPaymentStatus("PAY_READY");
+        order.setSubscriptionId(sub.getId());
+        order.setAutoReason(reason);
+        wifiMapper.insertOrder(order);
+        return order;
     }
 
     @Override
     public Map<String, Object> payPageModel(String orderNo) {
         WifiOrderDto order = wifiMapper.findOrderByNo(orderNo);
         if (order == null || !"PAY_READY".equals(order.getPaymentStatus())) return null;
+        if (order.getSubscriptionId() != null) return null; // 자동충전 주문은 카드등록(빌링)으로만 결제
         WifiMemberDto member = wifiMapper.findMemberById(order.getMemberId());
         Map<String, Object> m = new HashMap<>(payUpService.getPayConfig());
         m.put("orderNumber", order.getOrderNo());
@@ -403,17 +476,30 @@ public class WifiServiceImpl implements WifiService {
             setTopup(order, "FAILED", "PG 승인 실패(" + confirm + ")");
             return orderNo;
         }
-        if (wifiMapper.changePaymentStatus(order.getId(), "PAY_READY", "PAID", transactionId) == 0) return orderNo;
-        order.setPaymentStatus("PAID");
+        billingPaid(order, transactionId);
+        return orderNo;
+    }
+
+    @Override
+    public void billingPaid(WifiOrderDto order, String transactionId) {
+        String to = transactionId == null ? "POINT_ONLY" : "PAID"; // null = 포인트로 전액 (카드 결제 없음)
+        if (wifiMapper.changePaymentStatus(order.getId(), "PAY_READY", to, transactionId) == 0) return;
+        order.setPaymentStatus(to);
         order.setPgTransactionId(transactionId);
 
         if (order.getPointUsed() > 0 && !deductPoint(order)) {
             order.setPointUsed(0); // 차감 안 됐으니 복구할 포인트도 없음
             failAndRefund(order, "포인트 잔액 부족");
-            return orderNo;
+            return;
         }
         fulfill(order);
-        return orderNo;
+    }
+
+    @Override
+    public String cancelPg(WifiOrderDto order, String reason) {
+        return order.getSubscriptionId() != null
+            ? billing.cancel(order.getPgTransactionId(), reason)
+            : payUpService.cancelPayment(order.getPgTransactionId());
     }
 
     private static final ZoneId KST = ZoneId.of("Asia/Seoul");
@@ -453,6 +539,15 @@ public class WifiServiceImpl implements WifiService {
     public void fulfill(WifiOrderDto order) {
         if ("DONE".equals(order.getTopupStatus()) || "FAILED".equals(order.getTopupStatus())) return;
         String sn = order.getDeviceSn();
+        if (tugeFake) { // dev 테스트: TUGE 에 주문하지 않고 충전된 것으로 (요금제 상태는 /external/wifi/dev/plan 으로 바꿔가며 시험)
+            order.setTugeOrderNo(FAKE_TUGE_PREFIX + order.getOrderNo());
+            order.setLastError(null);
+            setTopup(order, "DONE", null);
+            wifiMapper.updatePlan(order.getId(), "NOTACTIVE", null, null, 0);
+            earnPoint(order);
+            log.warn("[WIFI] TUGE 가짜 모드: 실제 충전 안 함 orderNo={}", order.getOrderNo());
+            return;
+        }
 
         // 1) 미개통이면 개통 (3.2 → 3.3)
         Map<String, Object> check = tuge.checkDevice(sn);
@@ -500,8 +595,8 @@ public class WifiServiceImpl implements WifiService {
         int earn = WifiPricing.earnAmount(order.getPayKrw(), pricing.earnRate());
         if (earn <= 0 || wifiMapper.setOrderEarnPoint(order.getId(), earn) == 0) return; // 0 rows = 이미 적립됨
         wifiMapper.addPoint(order.getMemberId(), earn);
-        java.util.Calendar c = java.util.Calendar.getInstance();
-        c.add(java.util.Calendar.DATE, pointValidDays);
+        Calendar c = Calendar.getInstance();
+        c.add(Calendar.DATE, pointValidDays);
         wifiMapper.extendPointExpire(order.getMemberId(), c.getTime());
         pointLog(order.getMemberId(), earn, "EARN", order.getId(), null, order.getProductName());
         order.setEarnPoint(earn);
@@ -523,7 +618,7 @@ public class WifiServiceImpl implements WifiService {
         setTopup(order, "FAILED", reason);
         String ps = order.getPaymentStatus();
         if ("PAID".equals(ps)) {
-            String cancel = payUpService.cancelPayment(order.getPgTransactionId());
+            String cancel = cancelPg(order, "충전 실패");
             boolean ok = "SUCCESS".equals(cancel);
             wifiMapper.changePaymentStatus(order.getId(), "PAID", ok ? "REFUNDED" : "REFUND_FAILED", null);
             order.setPaymentStatus(ok ? "REFUNDED" : "REFUND_FAILED");
@@ -657,6 +752,9 @@ public class WifiServiceImpl implements WifiService {
         if (o == null || !o.getMemberId().equals(member.getId())) throw new WifiException("주문을 찾을 수 없습니다.", ResponseCode.NOT_EXIST);
         String r = StringUtils.abbreviate(StringUtils.trimToEmpty(reason), 500);
         if (r.isEmpty()) throw new WifiException("환불 사유를 입력해주세요.");
+        if (o.getSubscriptionId() != null && o.getPlanStatus() != null && !"NOTACTIVE".equals(o.getPlanStatus())) {
+            throw new WifiException("이미 사용을 시작한 자동충전 요금제는 환불되지 않아요. 시작 전 요금제만 환불할 수 있어요.");
+        }
         if (wifiMapper.requestRefund(o.getId(), member.getId(), r) == 0) {
             throw new WifiException(o.getRefundStatus() != null ? "이미 환불 신청한 주문입니다." : "충전이 완료된 주문만 환불 신청할 수 있어요.");
         }
@@ -668,6 +766,32 @@ public class WifiServiceImpl implements WifiService {
     @Override
     public List<WifiPointLogDto> myPointLogs(WifiMemberDto member) {
         return wifiMapper.pointLogList(member.getId());
+    }
+
+    @Override
+    @Transactional
+    public int redeemCoupon(WifiMemberDto member, String rawCode) {
+        // 번호 맞히기 방지: 회원당 1시간에 10번까지
+        String key = "wifi:cp:try:" + member.getId();
+        Long tries = redisTemplate.opsForValue().increment(key);
+        if (tries != null && tries == 1) redisTemplate.expire(key, 1, TimeUnit.HOURS);
+        if (tries != null && tries > 10) throw new WifiException("쿠폰 입력을 너무 많이 시도했어요. 1시간 뒤에 다시 해주세요.");
+
+        String code = WifiService.normalizeCoupon(rawCode);
+        Map<String, Object> c = code == null ? null : wifiMapper.findCoupon(code);
+        if (c == null) throw new WifiException("쿠폰번호를 다시 확인해주세요.");
+        if (c.get("memberId") != null) throw new WifiException("이미 등록된 쿠폰이에요.");
+        Long id = ((Number) c.get("id")).longValue();
+        if (wifiMapper.useCoupon(id, member.getId()) == 0) throw new WifiException("등록 기간이 지났거나 이미 등록된 쿠폰이에요.");
+
+        int amount = ((Number) c.get("amount")).intValue();
+        wifiMapper.addPoint(member.getId(), amount);
+        Calendar exp = Calendar.getInstance();
+        exp.add(Calendar.DATE, pointValidDays);
+        wifiMapper.extendPointExpire(member.getId(), exp.getTime());
+        pointLog(member.getId(), amount, "COUPON", null, null, StringUtils.defaultIfBlank((String) c.get("memo"), "쿠폰 등록"));
+        redisTemplate.delete(key);
+        return amount;
     }
 
     /* ===================== 공통 ===================== */
